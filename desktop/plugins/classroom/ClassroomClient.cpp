@@ -45,6 +45,7 @@
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QTimer>
@@ -212,8 +213,10 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	header->addWidget( m_lockLabel );
 
 	m_seatEdit = new QLineEdit( this );
+	m_seatEdit->setObjectName( QStringLiteral("classroomSeatInput") );
 	m_seatEdit->setMaxLength( 16 );
 	m_nameEdit = new QLineEdit( this );
+	m_nameEdit->setObjectName( QStringLiteral("classroomNameInput") );
 	m_nameEdit->setMaxLength( 32 );
 
 	// Persistent labels above the fields instead of vanishing placeholders
@@ -240,6 +243,15 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	inputLayout->addLayout( nameColumn );
 
 	m_loginButton = new QPushButton( tr( "签到登录" ), this );
+	m_loginButton->setObjectName( QStringLiteral("classroomLoginButton") );
+	m_loginButton->setEnabled( false );
+	m_scoreSummaryLabel = new QLabel( this );
+	m_scoreSummaryLabel->setObjectName( QStringLiteral("classroomScoreSummary") );
+	m_scoreSummaryLabel->setAlignment( Qt::AlignCenter );
+	m_scoreSummaryLabel->setTextFormat( Qt::RichText );
+	m_scoreSummaryLabel->setWordWrap( true );
+	m_scoreSummaryLabel->setText( tr( "当前积分<br><b>--</b>" ) );
+	m_scoreSummaryLabel->setVisible( false );
 	m_aiButton = new QPushButton( tr( "AI 助手" ), this );
 	m_aiButton->setEnabled( false );
 	m_scoreButton = new QPushButton( tr( "我的成绩" ), this );
@@ -248,10 +260,17 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	m_quitButton = new QPushButton( tr( "退出学生端" ), this );
 	m_quitButton->setProperty( "quiet", true );
 
+	auto* scoreCell = new QWidget( this );
+	auto* scoreCellLayout = new QVBoxLayout( scoreCell );
+	scoreCellLayout->setContentsMargins( 0, 0, 0, 0 );
+	scoreCellLayout->setSpacing( 0 );
+	scoreCellLayout->addWidget( m_loginButton );
+	scoreCellLayout->addWidget( m_scoreSummaryLabel );
+
 	auto* buttonLayout = new QGridLayout;
 	buttonLayout->setHorizontalSpacing( 6 );
 	buttonLayout->setVerticalSpacing( 6 );
-	buttonLayout->addWidget( m_loginButton, 0, 0 );
+	buttonLayout->addWidget( scoreCell, 0, 0 );
 	buttonLayout->addWidget( m_callButton, 0, 1 );
 	buttonLayout->addWidget( m_scoreButton, 0, 2 );
 	buttonLayout->addWidget( m_shopButton, 1, 0 );
@@ -287,12 +306,21 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	} );
 	m_guardTimer->start();
 
+	m_scoreTimer = new QTimer( this );
+	m_scoreTimer->setInterval( 30000 );
+	connect( m_scoreTimer, &QTimer::timeout, this, [this]() {
+		if( m_loggedIn ) { Q_EMIT scoreRequested( false ); }
+	} );
+	m_scoreTimer->start();
+
 	connect( m_loginButton, &QPushButton::clicked, this, &ClassroomClientWidget::handleLogin );
+	connect( m_seatEdit, &QLineEdit::textChanged, this, &ClassroomClientWidget::updateLoginButton );
+	connect( m_nameEdit, &QLineEdit::textChanged, this, &ClassroomClientWidget::updateLoginButton );
 	connect( m_aiButton, &QPushButton::clicked, this, &ClassroomClientWidget::showAiChat );
 	connect( m_nameEdit, &QLineEdit::returnPressed, this, &ClassroomClientWidget::handleLogin );
 	connect( m_aiClient, &ClassroomAiClient::promptRequested,
 			 this, &ClassroomClientWidget::aiPromptRequested );
-	connect( m_scoreButton, &QPushButton::clicked, this, [this]() { Q_EMIT scoreRequested(); } );
+	connect( m_scoreButton, &QPushButton::clicked, this, [this]() { Q_EMIT scoreRequested( true ); } );
 	connect( m_callButton, &QPushButton::clicked, this, [this]() { Q_EMIT callTeacherRequested(); } );
 	connect( m_shopButton, &QPushButton::clicked, this, &ClassroomClientWidget::openShop );
 	connect( m_quitButton, &QPushButton::clicked, this, &ClassroomClientWidget::requestQuit );
@@ -307,6 +335,8 @@ void ClassroomClientWidget::updateVisibility()
 	m_seatLabel->setVisible( signedIn == false );
 	m_nameLabel->setVisible( signedIn == false );
 	m_loginButton->setVisible( signedIn == false && m_allowSelfLogin );
+	m_scoreSummaryLabel->setVisible( signedIn );
+	updateLoginButton();
 	// 呼叫老师必须在签到前后都能点：老师端靠这条消息定位学生座位。
 	m_callButton->setVisible( true );
 	m_scoreButton->setVisible( true );
@@ -339,7 +369,7 @@ void ClassroomClientWidget::setSettings( const QJsonObject& settings )
 {
 	m_allowSelfLogin = settings.value( Classroom::SettingKey::allowSelfLogin() ).toBool( true );
 	m_aiEnabled = settings.value( Classroom::SettingKey::aiEnabled() ).toBool( true );
-	m_exitProtection = settings.value( Classroom::SettingKey::exitProtection() ).toBool( true );
+	m_exitProtection = settings.value( Classroom::SettingKey::exitProtection() ).toBool( false );
 	m_exitAdminUsername = settings.value( Classroom::SettingKey::exitAdminUsername() ).toString();
 	const auto storedAdminKeyHash = settings.value( Classroom::SettingKey::adminKeyHash() ).toString().trimmed();
 	m_adminKeyHash = ClassroomSecrets::adminKeyHashConfigured( storedAdminKeyHash ) ?
@@ -357,21 +387,27 @@ void ClassroomClientWidget::setSettings( const QJsonObject& settings )
 	m_aiClient->setSettings( aiSettings );
 
 	m_aiButton->setEnabled( m_aiEnabled );
-	m_loginButton->setEnabled( m_allowSelfLogin );
 	updateVisibility();
 	updateStatus();
 }
 
 
-void ClassroomClientWidget::setRoster( const QJsonObject& roster )
+bool ClassroomClientWidget::setRoster( const QJsonObject& roster, const QString& className,
+									  const QString& identityEpoch )
 {
 	m_roster = roster;
-	const auto classes = roster.value( QStringLiteral("classes") ).toArray();
-	if( m_className.isEmpty() && classes.isEmpty() == false )
+	const auto selectedClass = className.trimmed();
+	const bool changed = selectedClass != m_className ||
+		( identityEpoch.isEmpty() == false && identityEpoch != m_identityEpoch );
+	m_className = selectedClass;
+	m_identityEpoch = identityEpoch;
+	if( changed )
 	{
-		m_className = classes.first().toObject().value( QStringLiteral("name") ).toString();
+		clearIdentity();
+		setLocked( false );
 	}
 	updateStatus();
+	return changed;
 }
 
 
@@ -382,22 +418,31 @@ void ClassroomClientWidget::setKeyConfigured( bool configured )
 }
 
 
-void ClassroomClientWidget::deliverAiReply( bool success, const QString& reply )
+void ClassroomClientWidget::deliverAiReply( bool success, const QString& reply, const QString& phase )
 {
-	if( m_aiClient ) { m_aiClient->deliverReply( success, reply ); }
+	if( m_aiClient ) { m_aiClient->deliverReply( success, reply, phase ); }
 }
 
 
 void ClassroomClientWidget::setIdentity( const QString& className, const QString& seat, const QString& student )
 {
+	if( validIdentity( seat, student ) == false || className.trimmed().isEmpty() )
+	{
+		m_statusLabel->setProperty( "state", QStringLiteral("error") );
+		m_statusLabel->setText( tr( "请同时输入座位号和姓名。" ) );
+		m_statusLabel->style()->unpolish( m_statusLabel );
+		m_statusLabel->style()->polish( m_statusLabel );
+		return;
+	}
 	m_className = className;
-	m_seat = seat;
-	m_student = student;
+	m_seat = seat.trimmed();
+	m_student = student.trimmed();
 	m_loggedIn = true;
 
 	m_seatEdit->setText( seat );
 	m_nameEdit->setText( student );
 	m_loginButton->setText( tr( "签到登录" ) );
+	m_scoreSummaryLabel->setText( tr( "当前积分<br><b>--</b>" ) );
 	updateVisibility();
 	updateStatus();
 	placeOnScreen();
@@ -407,6 +452,7 @@ void ClassroomClientWidget::setIdentity( const QString& className, const QString
 		m_shopView->setSignedIn( true );
 	}
 	Q_EMIT identityChanged( m_seat, m_student, true );
+	QTimer::singleShot( 0, this, [this]() { Q_EMIT scoreRequested( false ); } );
 }
 
 
@@ -418,6 +464,7 @@ void ClassroomClientWidget::clearIdentity()
 	m_seatEdit->clear();
 	m_nameEdit->clear();
 	m_loginButton->setText( tr( "签到登录" ) );
+	m_scoreSummaryLabel->setText( tr( "当前积分<br><b>--</b>" ) );
 	updateVisibility();
 	updateStatus();
 	placeOnScreen();
@@ -457,9 +504,12 @@ void ClassroomClientWidget::setInputLocked( bool locked )
 
 void ClassroomClientWidget::updateStatus()
 {
+	m_statusLabel->setProperty( "state", QString{} );
 	m_statusLabel->setText( tr( "班级：%1  |  课堂：%2" ).
 							arg( m_className.isEmpty() ? tr( "未选择" ) : m_className,
 								 m_keyConfigured ? tr( "已开始" ) : tr( "未开始" ) ) );
+	m_statusLabel->style()->unpolish( m_statusLabel );
+	m_statusLabel->style()->polish( m_statusLabel );
 	m_lockLabel->setText( m_exitProtection ? tr( "已保护" ) : tr( "未保护" ) );
 
 	const auto protection = m_exitProtection ? tr( "已保护" ) : tr( "未保护" );
@@ -475,18 +525,15 @@ bool ClassroomClientWidget::rosterAccepts( const QString& seat, const QString& n
 	if( classes.isEmpty() ) { return true; }
 
 	QJsonArray acceptedClasses;
-	if( m_className.isEmpty() ) { acceptedClasses = classes; }
-	else
+	if( m_className.isEmpty() ) { return false; }
+	for( const auto& value : classes )
 	{
-		for( const auto& value : classes )
+		if( value.toObject().value( QStringLiteral("name") ).toString() == m_className )
 		{
-			if( value.toObject().value( QStringLiteral("name") ).toString() == m_className )
-			{
-				acceptedClasses.append( value );
-			}
+			acceptedClasses.append( value );
 		}
 	}
-	if( acceptedClasses.isEmpty() ) { return true; }
+	if( acceptedClasses.isEmpty() ) { return false; }
 
 	for( const auto& value : acceptedClasses )
 	{
@@ -504,14 +551,41 @@ bool ClassroomClientWidget::rosterAccepts( const QString& seat, const QString& n
 }
 
 
+bool ClassroomClientWidget::validIdentity( const QString& seat, const QString& student )
+{
+	return seat.trimmed().isEmpty() == false && student.trimmed().isEmpty() == false;
+}
+
+
+void ClassroomClientWidget::updateLoginButton()
+{
+	m_loginButton->setEnabled( m_allowSelfLogin && validIdentity( m_seatEdit->text(), m_nameEdit->text() ) );
+	if( validIdentity( m_seatEdit->text(), m_nameEdit->text() ) )
+	{
+		updateStatus();
+	}
+}
+
+
 void ClassroomClientWidget::handleLogin()
 {
 	const auto seat = m_seatEdit->text().trimmed();
 	const auto name = m_nameEdit->text().trimmed();
 
-	if( seat.isEmpty() || name.isEmpty() )
+	if( validIdentity( seat, name ) == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "请同时输入座位号和姓名。" ) );
+		m_statusLabel->setProperty( "state", QStringLiteral("error") );
+		m_statusLabel->setText( tr( "请同时输入座位号和姓名。" ) );
+		m_statusLabel->style()->unpolish( m_statusLabel );
+		m_statusLabel->style()->polish( m_statusLabel );
+		if( seat.isEmpty() ) { m_seatEdit->setFocus(); }
+		else { m_nameEdit->setFocus(); }
+		return;
+	}
+	updateStatus();
+	if( m_className.isEmpty() )
+	{
+		QMessageBox::information( this, windowTitle(), tr( "请等待老师选择班级后再签到。" ) );
 		return;
 	}
 	// 学生只需姓名 + 座位号即可自助签到；名单匹配在下方完成，不再要求老师先下发课堂密钥。
@@ -552,7 +626,7 @@ void ClassroomClientWidget::requestProtectedQuit()
 
 void ClassroomClientWidget::requestScore()
 {
-	Q_EMIT scoreRequested();
+	Q_EMIT scoreRequested( true );
 }
 
 
@@ -616,6 +690,7 @@ void ClassroomClientWidget::shopReply( bool ok, const QString& message, int bala
 	{
 		QMessageBox::information( this, windowTitle(), message );
 	}
+	if( ok && m_loggedIn ) { Q_EMIT scoreRequested( false ); }
 }
 
 
@@ -646,8 +721,8 @@ void ClassroomClientWidget::requestQuit()
 	}
 	if( m_exitProtection == false )
 	{
-		Q_EMIT eventOccurred( Classroom::EventType::quitAllowed(), tr( "exit protection disabled" ), {} );
-		Q_EMIT quitAuthorized();
+		Q_EMIT eventOccurred( Classroom::EventType::quitAllowed(), tr( "已关闭退出保护" ), {} );
+		Q_EMIT quitAuthorized( QString{} );
 		return;
 	}
 
@@ -685,12 +760,12 @@ void ClassroomClientWidget::requestQuit()
 
 	if( ClassroomSecrets::verifyAdminKey( keyEdit->text(), m_adminKeyHash ) )
 	{
-		Q_EMIT eventOccurred( Classroom::EventType::quitAllowed(), tr( "authorized client exit" ), {} );
-		Q_EMIT quitAuthorized();
+		Q_EMIT eventOccurred( Classroom::EventType::quitAllowed(), tr( "管理员密码验证通过，允许退出" ), {} );
+		Q_EMIT quitAuthorized( keyEdit->text() );
 	}
 	else
 	{
-		Q_EMIT eventOccurred( Classroom::EventType::quitAttempt(), tr( "rejected client exit" ), {} );
+		Q_EMIT eventOccurred( Classroom::EventType::quitAttempt(), tr( "管理员密码错误，拒绝退出" ), {} );
 		QMessageBox::warning( this, windowTitle(), tr( "管理员密码不正确，本次尝试已记录。" ) );
 	}
 }
@@ -760,8 +835,27 @@ void ClassroomClientWidget::mouseMoveEvent( QMouseEvent* event )
 }
 
 
-void ClassroomClientWidget::setScoreHtml( const QString& html )
+void ClassroomClientWidget::setScoreReply( const QJsonObject& summary, const QString& html, bool showDetails )
 {
+	if( m_loggedIn == false || summary.contains( QStringLiteral("score") ) == false ) { return; }
+	if( summary.value( QStringLiteral("available") ).toBool( true ) == false )
+	{
+		m_scoreSummaryLabel->setText( tr( "当前积分<br><b>暂不可用</b>" ) );
+		if( showDetails && m_scoreView == nullptr ) { m_scoreView = new ClassroomScoreView( this ); }
+		if( showDetails )
+		{
+			m_scoreView->setHtml( tr( "<p>暂时无法读取积分明细，请联系老师检查教师机成绩文件。</p>" ) );
+			showCentered( m_scoreView );
+		}
+		return;
+	}
+
+	const auto score = summary.value( QStringLiteral("score") ).toInt();
+	const auto level = summary.value( QStringLiteral("level") ).toString().trimmed();
+	const auto levelText = level.isEmpty() ? QString{} : QStringLiteral("<br>%1").arg( level.toHtmlEscaped() );
+	m_scoreSummaryLabel->setText( tr( "当前积分<br><b>%1</b> 分%2" ).arg( score ).arg( levelText ) );
+
+	if( showDetails == false ) { return; }
 	if( m_scoreView == nullptr )
 	{
 		m_scoreView = new ClassroomScoreView( this );
@@ -948,6 +1042,12 @@ ClassroomAiChatWidget::ClassroomAiChatWidget( ClassroomAiClient* client, QWidget
 	auto* title = new QLabel( tr( "AI 助手（由老师配置）" ), this );
 	title->setProperty( "role", QStringLiteral("title") );
 
+	m_statusLabel = new QLabel( this );
+	m_statusLabel->setObjectName( QStringLiteral("classroomAiStatus") );
+	m_statusLabel->setTextFormat( Qt::PlainText );
+	m_statusLabel->setWordWrap( true );
+	m_statusLabel->hide();
+
 	m_view = new QTextBrowser( this );
 	m_view->setReadOnly( true );
 	m_view->setOpenExternalLinks( true );
@@ -962,6 +1062,7 @@ ClassroomAiChatWidget::ClassroomAiChatWidget( ClassroomAiClient* client, QWidget
 	auto* mainLayout = new QVBoxLayout( this );
 	mainLayout->setContentsMargins( 8, 8, 8, 8 );
 	mainLayout->addWidget( title );
+	mainLayout->addWidget( m_statusLabel );
 	mainLayout->addWidget( m_view, 1 );
 	mainLayout->addLayout( inputLayout );
 
@@ -970,6 +1071,8 @@ ClassroomAiChatWidget::ClassroomAiChatWidget( ClassroomAiClient* client, QWidget
 	connect( m_sendButton, &QPushButton::clicked, this, &ClassroomAiChatWidget::sendMessage );
 	connect( m_input, &QLineEdit::returnPressed, this, &ClassroomAiChatWidget::sendMessage );
 	connect( m_aiClient, &ClassroomAiClient::finished, this, [this]( bool success, const QString& reply ) {
+		m_statusLabel->clear();
+		m_statusLabel->hide();
 		m_sendButton->setEnabled( true );
 		if( success )
 		{
@@ -984,6 +1087,16 @@ ClassroomAiChatWidget::ClassroomAiChatWidget( ClassroomAiClient* client, QWidget
 		{
 			appendLine( QStringLiteral("<i>%1</i>").arg( reply.toHtmlEscaped() ) );
 		}
+	} );
+	connect( m_aiClient, &ClassroomAiClient::phaseChanged, this,
+			 [this]( const QString& phase, const QString& message ) {
+		const auto status = message.isEmpty() ?
+			( phase == Classroom::AiPhase::queued() ? tr( "AI 请求已排队。" ) : tr( "AI 正在处理你的问题..." ) ) :
+			message;
+		m_statusLabel->setText( status );
+		m_statusLabel->show();
+		// A queued/running update is not a completed answer: keep Send disabled
+		// and leave both the visible transcript and conversation history untouched.
 	} );
 }
 
@@ -1009,6 +1122,8 @@ void ClassroomAiChatWidget::sendMessage()
 	m_lastPrompt = prompt;
 	m_input->clear();
 	m_sendButton->setEnabled( false );
+	m_statusLabel->setText( tr( "正在等待老师端转发..." ) );
+	m_statusLabel->show();
 	appendLine( QStringLiteral("<b>%1</b> %2").arg( tr( "我：" ), prompt.toHtmlEscaped() ) );
 	Q_EMIT eventOccurred( Classroom::EventType::ai(), prompt.left( 200 ), QStringLiteral("AI") );
 	m_aiClient->chat( m_history, prompt );
@@ -1174,22 +1289,25 @@ void ClassroomShopView::applyCatalog( const QJsonObject& catalog, int balance )
 		}
 	}
 	else if( catalog.isEmpty() ) { m_balance = -1; }
-	QStringList productIds;
-	const auto products = catalog.value( QStringLiteral("products") ).toArray();
-	for( const auto& value : products ) { productIds.append( value.toObject().value( QStringLiteral("id") ).toString() ); }
+	QStringList itemIds;
+	for( const auto& group : { catalog.value( QStringLiteral("products") ).toArray(),
+							  catalog.value( QStringLiteral("auctions") ).toArray() } )
+	{
+		for( const auto& value : group ) { itemIds.append( value.toObject().value( QStringLiteral("id") ).toString() ); }
+	}
 	for( auto it = m_requestedImages.begin(); it != m_requestedImages.end(); )
 	{
-		if( productIds.contains( it.key() ) == false ) { it = m_requestedImages.erase( it ); }
+		if( itemIds.contains( it.key() ) == false ) { it = m_requestedImages.erase( it ); }
 		else { ++it; }
 	}
 	for( auto it = m_failedImages.begin(); it != m_failedImages.end(); )
 	{
-		if( productIds.contains( it.key() ) == false ) { it = m_failedImages.erase( it ); }
+		if( itemIds.contains( it.key() ) == false ) { it = m_failedImages.erase( it ); }
 		else { ++it; }
 	}
 	for( auto it = m_images.begin(); it != m_images.end(); )
 	{
-		if( productIds.contains( it.key() ) == false ) { it = m_images.erase( it ); }
+		if( itemIds.contains( it.key() ) == false ) { it = m_images.erase( it ); }
 		else { ++it; }
 	}
 	rebuild();
@@ -1258,37 +1376,41 @@ QImage ClassroomShopView::decodeImage( const QByteArray& image )
 }
 
 
-void ClassroomShopView::applyImage( const QString& productId, const QString& imageId,
+void ClassroomShopView::applyImage( const QString& itemId, const QString& imageId,
 									const QByteArray& image )
 {
-	const auto products = m_catalog.value( QStringLiteral("products") ).toArray();
-	for( const auto& value : products )
+	for( const auto& group : { m_catalog.value( QStringLiteral("products") ).toArray(),
+							  m_catalog.value( QStringLiteral("auctions") ).toArray() } )
 	{
-		const auto product = value.toObject();
-		if( product.value( QStringLiteral("id") ).toString() != productId ) { continue; }
-		if( product.value( QStringLiteral("imageId") ).toString() != imageId ||
-			product.value( QStringLiteral("hasImage") ).toBool() == false )
+		for( const auto& value : group )
 		{
-			m_requestedImages.remove( productId );
+			const auto item = value.toObject();
+			if( item.value( QStringLiteral("id") ).toString() != itemId ) { continue; }
+			m_requestedImages.remove( itemId );
+			if( item.value( QStringLiteral("imageId") ).toString() != imageId ||
+				item.value( QStringLiteral("hasImage") ).toBool() == false )
+			{
+				requestMissingImages();
+				return;
+			}
+			const auto decoded = decodeImage( image );
+			if( decoded.isNull() )
+			{
+				m_failedImages.insert( itemId, imageId );
+				m_statusLabel->setText( tr( "商品或拍品图片加载失败，可点击刷新重试。" ) );
+				m_statusLabel->setProperty( "state", QStringLiteral("error") );
+				rebuild();
+				return;
+			}
+			m_images.insert( itemId, { imageId, decoded } );
+			m_failedImages.remove( itemId );
+			m_statusLabel->clear();
+			rebuild();
 			requestMissingImages();
 			return;
 		}
-		const auto decoded = decodeImage( image );
-		m_images.insert( productId, { imageId, decoded } );
-		m_requestedImages.remove( productId );
-		if( decoded.isNull() )
-		{
-			m_failedImages.insert( productId, imageId );
-			m_statusLabel->setText( tr( "商品图片加载失败，可点击刷新重试。" ) );
-			requestMissingImages();
-			return;
-		}
-		m_failedImages.remove( productId );
-		rebuild();
-		requestMissingImages();
-		return;
 	}
-	m_requestedImages.remove( productId );
+	m_requestedImages.remove( itemId );
 }
 
 
@@ -1299,20 +1421,23 @@ void ClassroomShopView::requestMissingImages()
 	{
 		return;
 	}
-	const auto products = m_catalog.value( QStringLiteral("products") ).toArray();
-	for( const auto& value : products )
+	for( const auto& group : { m_catalog.value( QStringLiteral("products") ).toArray(),
+							  m_catalog.value( QStringLiteral("auctions") ).toArray() } )
 	{
-		if( static_cast<int>( m_requestedImages.size() ) >= 6 ) { break; }
-		const auto product = value.toObject();
-		if( product.value( QStringLiteral("hasImage") ).toBool() == false ) { continue; }
-		const auto productId = product.value( QStringLiteral("id") ).toString();
-		const auto imageId = product.value( QStringLiteral("imageId") ).toString();
-		const auto cached = m_images.value( productId );
-		if( cached.first == imageId && cached.second.isNull() == false ) { continue; }
-		if( m_failedImages.value( productId ) == imageId ) { continue; }
-		if( m_requestedImages.value( productId ) == imageId ) { continue; }
-		m_requestedImages.insert( productId, imageId );
-		Q_EMIT imageRequested( productId, imageId );
+		for( const auto& value : group )
+		{
+			if( static_cast<int>( m_requestedImages.size() ) >= 6 ) { break; }
+			const auto item = value.toObject();
+			if( item.value( QStringLiteral("hasImage") ).toBool() == false ) { continue; }
+			const auto itemId = item.value( QStringLiteral("id") ).toString();
+			const auto imageId = item.value( QStringLiteral("imageId") ).toString();
+			const auto cached = m_images.value( itemId );
+			if( cached.first == imageId && cached.second.isNull() == false ) { continue; }
+			if( m_failedImages.value( itemId ) == imageId ) { continue; }
+			if( m_requestedImages.value( itemId ) == imageId ) { continue; }
+			m_requestedImages.insert( itemId, imageId );
+			Q_EMIT imageRequested( itemId, imageId );
+		}
 	}
 }
 
@@ -1423,6 +1548,25 @@ QWidget* ClassroomShopView::buildAuctionCard( const QJsonObject& auction )
 	auto* column = new QVBoxLayout( card );
 	column->setContentsMargins( 8, 8, 8, 8 );
 
+	const auto itemId = auction.value( QStringLiteral("id") ).toString();
+	const auto imageId = auction.value( QStringLiteral("imageId") ).toString();
+	const auto cached = m_images.value( itemId );
+	const auto image = cached.first == imageId ? cached.second : QImage{};
+	if( image.isNull() == false )
+	{
+		auto* imageLabel = new QLabel( card );
+		imageLabel->setPixmap( QPixmap::fromImage( image.scaled( 220, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation ) ) );
+		imageLabel->setAlignment( Qt::AlignCenter );
+		column->addWidget( imageLabel );
+	}
+	else if( auction.value( QStringLiteral("hasImage") ).toBool() )
+	{
+		auto* imageLabel = new QLabel( tr( "图片加载中…" ), card );
+		imageLabel->setMinimumHeight( 50 );
+		imageLabel->setAlignment( Qt::AlignCenter );
+		column->addWidget( imageLabel );
+	}
+
 	auto* nameLabel = new QLabel( tr( "拍品：%1" ).arg( name ), card );
 	nameLabel->setProperty( "role", QStringLiteral("heading") );
 	nameLabel->setWordWrap( true );
@@ -1452,9 +1596,8 @@ QWidget* ClassroomShopView::buildAuctionCard( const QJsonObject& auction )
 		bidSpin->setToolTip( tr( "至少 %1 分" ).arg( minNextBid ) );
 		auto* bidButton = new QPushButton( tr( "出价" ), card );
 		bidButton->setEnabled( m_actionPending == false );
-		const auto auctionId = auction.value( QStringLiteral("id") ).toString();
 		const auto auctionName = name;
-		connect( bidButton, &QPushButton::clicked, this, [this, auctionId, auctionName, bidSpin]() {
+		connect( bidButton, &QPushButton::clicked, this, [this, itemId, auctionName, bidSpin]() {
 			if( bidSpin == nullptr ) { return; }
 			// 出价确认：防误触，也让学生意识到成交是要扣积分的。
 			if( QMessageBox::question( this, windowTitle(),
@@ -1469,7 +1612,7 @@ QWidget* ClassroomShopView::buildAuctionCard( const QJsonObject& auction )
 			m_actionPending = true;
 			m_actionTimer->start( 15000 );
 			rebuild();
-			Q_EMIT bidRequested( auctionId, amount );
+			Q_EMIT bidRequested( itemId, amount );
 		} );
 		if( m_signedIn == false || available < minNextBid || minNextBid > ClassroomShopBook::MaxBid )
 		{

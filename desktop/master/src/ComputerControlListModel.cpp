@@ -24,6 +24,7 @@
 
 #include <QCoreApplication>
 #include <QDynamicPropertyChangeEvent>
+#include <QHash>
 #include <QPainter>
 
 #include "ComputerControlListModel.h"
@@ -185,73 +186,120 @@ ComputerControlInterface::Pointer ComputerControlListModel::computerControlInter
 
 void ComputerControlListModel::reload()
 {
+	const auto previous = m_computerControlInterfaces;
+	const auto directoryComputers = m_master->computerManager().selectedComputers( QModelIndex() );
+	const auto supplementalInterfaces = m_supplementalInterfaces.values();
+	ComputerControlInterfaceList interfaces;
+	ComputerControlInterfaceList stoppedInterfaces;
+	QSet<QString> directoryAddresses;
+	interfaces.reserve( directoryComputers.size() + supplementalInterfaces.size() );
+
 	beginResetModel();
-
-	const auto computerList = m_master->computerManager().selectedComputers( QModelIndex() );
-
-	m_computerControlInterfaces.clear();
-	m_computerControlInterfaces.reserve( computerList.size() );
-
-	for( const auto& computer : computerList )
+	for( const auto& computer : directoryComputers )
 	{
-		const auto controlInterface = ComputerControlInterface::Pointer::create( computer );
-		m_computerControlInterfaces.append( controlInterface );
-		startComputerControlInterface( controlInterface.data() );
+		const auto address = computer.hostAddress().toString();
+		const auto key = address.isEmpty() ? computer.hostName().toCaseFolded() : address;
+		if( key.isEmpty() || directoryAddresses.contains( key ) ) { continue; }
+		directoryAddresses.insert( key );
+		auto existing = previous.end();
+		for( auto it = previous.begin(); it != previous.end(); ++it )
+		{
+			if( supplementalInterfaces.contains( *it ) ) { continue; }
+			const auto previousAddress = (*it)->computer().hostAddress().toString();
+			const auto previousKey = previousAddress.isEmpty() ?
+				(*it)->computer().hostName().toCaseFolded() : previousAddress;
+			const auto uid = (*it)->computer().networkObjectUid();
+			if( ( uid.isNull() == false && uid == computer.networkObjectUid() ) || previousKey == key )
+			{
+				existing = it;
+				break;
+			}
+		}
+		const auto controlInterface = existing == previous.end() ?
+			ComputerControlInterface::Pointer::create( computer ) : *existing;
+		interfaces.append( controlInterface );
+		if( existing == previous.end() )
+		{
+			startComputerControlInterface( controlInterface.data() );
+		}
 	}
-
+	for( const auto& controlInterface : supplementalInterfaces )
+	{
+		const auto address = controlInterface->computer().hostAddress().toString();
+		const auto key = address.isEmpty() ? controlInterface->computer().hostName().toCaseFolded() : address;
+		if( directoryAddresses.contains( key ) ) { continue; }
+		interfaces.append( controlInterface );
+	}
+	for( auto it = m_supplementalInterfaces.begin(); it != m_supplementalInterfaces.end(); )
+	{
+		const auto address = it.value()->computer().hostAddress().toString();
+		const auto key = address.isEmpty() ? it.value()->computer().hostName().toCaseFolded() : address;
+		if( directoryAddresses.contains( key ) )
+		{
+			stopComputerControlInterface( it.value() );
+			stoppedInterfaces.append( it.value() );
+			it = m_supplementalInterfaces.erase( it );
+		}
+		else { ++it; }
+	}
+	for( const auto& controlInterface : previous )
+	{
+		if( interfaces.contains( controlInterface ) == false &&
+			m_supplementalInterfaces.values().contains( controlInterface ) == false &&
+			stoppedInterfaces.contains( controlInterface ) == false )
+		{
+			stopComputerControlInterface( controlInterface );
+		}
+	}
+	m_computerControlInterfaces = interfaces;
 	endResetModel();
+	updateComputerScreenSize();
 }
 
 
 
 void ComputerControlListModel::update()
 {
-	const auto newComputerList = m_master->computerManager().selectedComputers( QModelIndex() );
+	reload();
+}
 
-	int row = 0;
 
-	for( auto it = m_computerControlInterfaces.begin(); it != m_computerControlInterfaces.end(); ) // clazy:exclude=detaching-member
+
+bool ComputerControlListModel::addSupplementalInterface(
+	const ComputerControlInterface::Pointer& controlInterface )
+{
+	if( controlInterface.isNull() ) { return false; }
+	const auto address = controlInterface->computer().hostAddress().toString();
+	const auto key = address.isEmpty() ? controlInterface->computer().hostName().toCaseFolded() : address;
+	if( key.isEmpty() || m_supplementalInterfaces.contains( key ) ) { return false; }
+	for( const auto& existing : m_computerControlInterfaces )
 	{
-		if( newComputerList.contains( (*it)->computer() ) == false )
-		{
-			stopComputerControlInterface( *it );
-
-			beginRemoveRows( QModelIndex(), row, row );
-			it = m_computerControlInterfaces.erase( it );
-			endRemoveRows();
-		}
-		else
-		{
-			++it;
-			++row;
-		}
+		const auto existingAddress = existing->computer().hostAddress().toString();
+		const auto existingKey = existingAddress.isEmpty() ?
+			existing->computer().hostName().toCaseFolded() : existingAddress;
+		if( existingKey == key ) { return false; }
 	}
+	m_supplementalInterfaces.insert( key, controlInterface );
+	trackComputerControlInterface( controlInterface.data() );
+	reload();
+	return true;
+}
 
-	row = 0;
 
-	for( const auto& computer : newComputerList )
+
+void ComputerControlListModel::removeSupplementalInterface(
+	const ComputerControlInterface::Pointer& controlInterface )
+{
+	for( auto it = m_supplementalInterfaces.begin(); it != m_supplementalInterfaces.end(); )
 	{
-		if( row < m_computerControlInterfaces.count() && m_computerControlInterfaces[row]->computer() != computer )
+		if( it.value() == controlInterface )
 		{
-			beginInsertRows( QModelIndex(), row, row );
-			const auto controlInterface = ComputerControlInterface::Pointer::create( computer );
-			m_computerControlInterfaces.insert( row, controlInterface );
-			startComputerControlInterface( controlInterface.data() );
-			endInsertRows();
+			stopComputerControlInterface( it.value() );
+			it = m_supplementalInterfaces.erase( it );
 		}
-		else if( row >= m_computerControlInterfaces.count() )
-		{
-			beginInsertRows( QModelIndex(), row, row );
-			const auto controlInterface = ComputerControlInterface::Pointer::create( computer );
-			m_computerControlInterfaces.append( controlInterface );
-			startComputerControlInterface( controlInterface.data() );
-			endInsertRows();
-		}
-
-		++row;
+		else { ++it; }
 	}
-
-	updateComputerScreenSize();
+	reload();
 }
 
 
@@ -290,10 +338,22 @@ QVariant ComputerControlListModel::uidRoleData(const ComputerControlInterface::P
 	switch (uidRoleContent())
 	{
 	case UidRoleContent::NetworkObjectUid:
+		if( controlInterface->computer().networkObjectUid().isNull() )
+		{
+			return QUuid::createUuidV5( uidRoleNamespace,
+				controlInterface->computer().hostAddress().toString() +
+				controlInterface->computer().hostName() );
+		}
 		return controlInterface->computer().networkObjectUid();
 	case UidRoleContent::SessionMetaDataHash:
 		if (controlInterface->sessionInfo().metaData.isEmpty())
 		{
+			if( controlInterface->computer().networkObjectUid().isNull() )
+			{
+				return QUuid::createUuidV5( uidRoleNamespace,
+					controlInterface->computer().hostAddress().toString() +
+					controlInterface->computer().hostName() );
+			}
 			return controlInterface->computer().networkObjectUid();
 		}
 		return QUuid::createUuidV5(uidRoleNamespace, controlInterface->sessionInfo().metaData);
@@ -370,8 +430,18 @@ void ComputerControlListModel::updateSessionInfo(const QModelIndex& index)
 
 void ComputerControlListModel::startComputerControlInterface( ComputerControlInterface* controlInterface )
 {
-	controlInterface->installEventFilter( this );
+	trackComputerControlInterface( controlInterface );
 	controlInterface->start( computerScreenSize(), ComputerControlInterface::UpdateMode::Monitoring );
+}
+
+
+
+void ComputerControlListModel::trackComputerControlInterface( ComputerControlInterface* controlInterface )
+{
+	if( m_trackedInterfaces.contains( controlInterface ) ) { return; }
+	m_trackedInterfaces.insert( controlInterface );
+	controlInterface->installEventFilter( this );
+	controlInterface->setScaledFramebufferSize( computerScreenSize() );
 
 	connect(controlInterface, &ComputerControlInterface::framebufferSizeChanged,
 			this, &ComputerControlListModel::updateComputerScreenSize);
@@ -403,8 +473,11 @@ void ComputerControlListModel::stopComputerControlInterface( const ComputerContr
 
 	controlInterface->disconnect(this);
 	controlInterface->disconnect( &m_master->computerManager() );
+	controlInterface->removeEventFilter( this );
+	m_trackedInterfaces.remove( controlInterface.data() );
 
 	m_master->computerManager().clearOverlayModelData(controlInterface);
+	controlInterface->stop();
 }
 
 

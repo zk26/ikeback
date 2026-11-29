@@ -1,14 +1,15 @@
 QWidget#classroomClient, QWidget#classroomAi, QWidget#classroomShop,
 QWidget#classroomCheckIn, QWidget#classroomScore, QWidget#classroomSignIn,
-QWidget#classroomSilence, QWidget#classroomConfiguration, QWidget#classroomConsole,
-QWidget#classroomSeatGrid, QWidget#classroomShopPanel, QWidget#classroomScorePanel {
+QWidget#classroomScoreDialog, QWidget#classroomSilence, QWidget#classroomConfiguration,
+QWidget#classroomConsole, QWidget#classroomSeatGrid, QWidget#classroomShopPanel,
+QWidget#classroomScorePanel {
     background: %BACKGROUND%;
     color: %TEXT%;
 }
 
 QWidget#classroomClient, QWidget#classroomAi, QWidget#classroomShop,
 QWidget#classroomCheckIn, QWidget#classroomScore, QWidget#classroomSignIn,
-QWidget#classroomConsole {
+QWidget#classroomScoreDialog, QWidget#classroomConsole {
     border: 1px solid %BORDER%;
     border-radius: 16px;
 }
@@ -40,6 +41,14 @@ QLabel[role="balance"] {
     color: %SUCCESS%;
 }
 
+QLabel#classroomScoreSummary {
+    background: %SURFACE_ALT%;
+    border: 1px solid %BORDER%;
+    border-radius: 12px;
+    padding: 8px;
+    font-size: 12px;
+}
+
 QLabel[role="status"] {
     font-size: 11px;
     color: %MUTED%;
@@ -61,21 +70,29 @@ QLabel[state="warning"] {
 }
 
 QPushButton {
-    min-height: 34px;
-    padding: 6px 12px;
+    min-height: 32px;
+    padding: 5px 10px;
     border: 1px solid %BORDER%;
-    border-radius: 10px;
-    background: %PRIMARY%;
-    color: #4d3b2f;
-    font-weight: bold;
+    border-radius: 7px;
+    background: %SURFACE%;
+    color: %TEXT%;
+    font-weight: 600;
+}
+
+QPushButton#classroomQuickAction {
+    min-height: 34px;
+    padding: 5px 9px;
+    font-size: 12px;
 }
 
 QPushButton:hover {
-    background: %PRIMARY_HOVER%;
+    background: %SURFACE_ALT%;
+    border-color: %PRIMARY%;
 }
 
 QPushButton:pressed {
-    background: %ACCENT%;
+    background: %PRIMARY_HOVER%;
+    color: #4d3b2f;
 }
 
 QPushButton:disabled {
@@ -84,7 +101,22 @@ QPushButton:disabled {
     border-color: %BORDER%;
 }
 
+QPushButton#classroomLessonButton {
+    background: %PRIMARY%;
+    color: #4d3b2f;
+}
+
+QPushButton#classroomLessonButton:hover {
+    background: %PRIMARY_HOVER%;
+}
+
 QPushButton[secondary="true"] {
+    background: %SURFACE_ALT%;
+    color: %TEXT%;
+    border-color: %BORDER%;
+}
+
+QPushButton[secondary="true"]:hover {
     background: %SECONDARY%;
     color: #21465b;
 }
@@ -100,14 +132,84 @@ QPushButton[danger="true"] {
     color: #ffffff;
 }
 
-QLineEdit, QSpinBox, QComboBox, QDateEdit, QPlainTextEdit, QTextEdit {
+QPushButton#classroomLessonButton[danger="true"] {
+    background: %DANGER%;
+    color: #ffffff;
+}
+
+QLineEdit, QSpinBox, QDateEdit, QPlainTextEdit, QTextEdit {
     min-height: 30px;
     padding: 4px 8px;
     border: 1px solid %BORDER%;
-    border-radius: 9px;
+    border-radius: 7px;
     background: %SURFACE%;
     color: %TEXT%;
     selection-background-color: %SECONDARY%;
+}
+
+QComboBox {
+    min-height: 30px;
+    min-width: 0px;
+    padding: 3px 28px 3px 8px;
+    border: 1px solid %BORDER%;
+    border-radius: 7px;
+    background: %SURFACE%;
+    color: %TEXT%;
+    selection-background-color: %SECONDARY%;
+}
+
+QComboBox:hover, QLineEdit:hover, QSpinBox:hover, QDateEdit:hover {
+    border-color: %PRIMARY%;
+}
+
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 24px;
+    border: 0px;
+    background: transparent;
+}
+
+QComboBox::down-arrow {
+    image: none;
+    width: 0px;
+    height: 0px;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid %TEXT%;
+}
+
+QComboBox::down-arrow:disabled {
+    border-top-color: %MUTED%;
+}
+
+QComboBox QAbstractItemView {
+    min-width: 0px;
+    margin: 1px;
+    padding: 3px;
+    border: 1px solid %BORDER%;
+    border-radius: 7px;
+    background: %SURFACE%;
+    color: %TEXT%;
+    outline: 0px;
+    selection-background-color: %SECONDARY%;
+    selection-color: #21465b;
+}
+
+QComboBox QAbstractItemView::item {
+    min-height: 24px;
+    padding: 4px 8px;
+    border: 0px;
+    border-radius: 4px;
+}
+
+QComboBox QAbstractItemView::item:hover {
+    background: %SURFACE_ALT%;
+}
+
+QComboBox QAbstractItemView::item:selected {
+    background: %SECONDARY%;
+    color: #21465b;
 }
 
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QDateEdit:focus,
@@ -117,10 +219,15 @@ QPlainTextEdit:focus, QTextEdit:focus {
 
 QTableWidget, QTextBrowser, QListWidget {
     border: 1px solid %BORDER%;
-    border-radius: 12px;
+    border-radius: 8px;
     background: %SURFACE%;
     color: %TEXT%;
     alternate-background-color: %SURFACE_ALT%;
+    outline: 0px;
+}
+
+QTableWidget::item {
+    padding: 2px 6px;
 }
 
 QHeaderView::section {
@@ -128,7 +235,7 @@ QHeaderView::section {
     color: %TEXT%;
     border: 0px;
     border-bottom: 1px solid %BORDER%;
-    padding: 6px;
+    padding: 5px 6px;
     font-weight: bold;
 }
 
@@ -210,6 +317,11 @@ QScrollArea {
     background: transparent;
 }
 
+QScrollArea > QWidget#qt_scrollarea_viewport {
+    background: transparent;
+    border: 0px;
+}
+
 QScrollBar:vertical {
     background: %SURFACE_ALT%;
     width: 10px;
@@ -236,6 +348,16 @@ QScrollBar::handle:horizontal {
     border-radius: 5px;
 }
 
+QWidget#classroomStatusBar {
+    background: %SURFACE_ALT%;
+    border: 1px solid %BORDER%;
+    border-radius: 12px;
+}
+
+QPushButton#classroomLessonButton {
+    min-width: 96px;
+}
+
 QListWidget#classroomNavigation {
     border: 1px solid %BORDER%;
     border-radius: 14px;
@@ -246,11 +368,12 @@ QListWidget#classroomNavigation {
 }
 
 QListWidget#classroomNavigation::item {
-    min-height: 36px;
-    padding: 6px 10px;
-    margin: 2px 0px;
-    border-radius: 9px;
+    min-height: 32px;
+    padding: 5px 8px;
+    margin: 1px 0px;
+    border-radius: 7px;
     color: %TEXT%;
+    font-size: 12px;
 }
 
 QListWidget#classroomNavigation::item:selected {

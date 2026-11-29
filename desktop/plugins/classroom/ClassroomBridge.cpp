@@ -698,11 +698,12 @@ void ClassroomBridge::handleCommand( const QJsonObject& command, bool* handled )
 		return;
 	}
 
+	const auto targets = m_targetProvider ? m_targetProvider() : m_master.allComputerControlInterfaces();
 	if( featureUid.isEmpty() == false )
 	{
 		IkebackCore::featureManager().controlFeature( Feature::Uid{ featureUid },
 			enabled ? FeatureProviderInterface::Operation::Start : FeatureProviderInterface::Operation::Stop,
-			{}, m_master.allComputerControlInterfaces() );
+			{}, targets );
 	}
 	else
 	{
@@ -710,7 +711,7 @@ void ClassroomBridge::handleCommand( const QJsonObject& command, bool* handled )
 		message.addArgument( Classroom::Argument::Enabled, enabled )
 			   .addArgument( Classroom::Argument::Ip, teacherIp )
 			   .addArgument( Classroom::Argument::Message, text );
-		for( const auto& controlInterface : m_master.allComputerControlInterfaces() )
+		for( const auto& controlInterface : targets )
 		{
 			controlInterface->sendFeatureMessage( message );
 		}

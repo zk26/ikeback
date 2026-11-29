@@ -15,9 +15,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version without the v prefix (e.g. 5.3.1)'
+        description: 'Version without the v prefix (e.g. 5.3.6)'
         required: true
-        default: '5.3.1'
+        default: '5.3.6'
       purge_old_releases:
         description: 'After publishing, delete every GitHub release older than 5.2.0'
         required: false

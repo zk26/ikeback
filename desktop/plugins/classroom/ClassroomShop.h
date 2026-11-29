@@ -68,6 +68,8 @@ struct ClassroomShopAuction
 	int startPrice = 1;
 	int minIncrement = 1;
 	bool open = true;
+	QByteArray image;
+	QString imageId;
 	QVector<ClassroomShopBid> bids;
 
 	int currentBid() const;
@@ -182,6 +184,7 @@ public:
 	const QVector<ClassroomShopRedemption>& redemptions() const { return m_redemptions; }
 	const ClassroomShopProduct* product( const QString& productId ) const;
 	QByteArray productImage( const QString& productId ) const;
+	QByteArray shopImage( const QString& itemId ) const;
 	const ClassroomShopAuction* auction( const QString& auctionId ) const;
 	const ClassroomShopRedemption* redemption( const QString& redemptionId ) const;
 
@@ -197,7 +200,8 @@ public:
 	// ------------------------------------------------------------ auctions
 	//! Returns the new auction id, or an empty string when nothing can be
 	//! started (empty name, too many open auctions, save failure).
-	QString startAuction( const QString& name, int startPrice, int minIncrement );
+	QString startAuction( const QString& name, int startPrice, int minIncrement,
+						  const QByteArray& image = QByteArray{} );
 	//! Ends the auction. With at least one bid the last (highest) one wins:
 	//! its amount is booked as a negative score entry and a redemption is
 	//! queued. Without bids the auction simply closes unsold.

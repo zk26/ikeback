@@ -187,6 +187,22 @@ const ComputerControlInterfaceList& IkebackMaster::allComputerControlInterfaces(
 
 
 
+bool IkebackMaster::addSupplementalComputerControlInterface(
+	const ComputerControlInterface::Pointer& controlInterface )
+{
+	return m_computerControlListModel->addSupplementalInterface( controlInterface );
+}
+
+
+
+void IkebackMaster::removeSupplementalComputerControlInterface(
+	const ComputerControlInterface::Pointer& controlInterface )
+{
+	m_computerControlListModel->removeSupplementalInterface( controlInterface );
+}
+
+
+
 ComputerControlInterfaceList IkebackMaster::selectedComputerControlInterfaces() const
 {
 	return m_mainWindow->selectedComputerControlInterfaces();

@@ -78,6 +78,7 @@ private:
 
 	void ensureBookFresh() const;
 	QString m_className;
+	bool m_classReady = false;
 	QString m_lessonId;
 	bool m_lessonPinned = false;
 	bool m_studentTableRefreshQueued = false;

@@ -42,16 +42,16 @@ public:
 	explicit ClassroomClientWidget( QWidget* parent = nullptr );
 
 	void setSettings( const QJsonObject& settings );
-	void setRoster( const QJsonObject& roster );
+	bool setRoster( const QJsonObject& roster, const QString& className, const QString& identityEpoch );
 	//! The worker never receives the bridge key, only this boolean.
 	void setKeyConfigured( bool configured );
-	void deliverAiReply( bool success, const QString& reply );
+	void deliverAiReply( bool success, const QString& reply, const QString& phase = {} );
 	void setIdentity( const QString& className, const QString& seat, const QString& student );
 	void clearIdentity();
 	void setLocked( bool locked );
 	//! 「锁定全部」真正锁住键鼠，而不只是改标签。
 	void setInputLocked( bool locked );
-	void setScoreHtml( const QString& html );
+	void setScoreReply( const QJsonObject& summary, const QString& html, bool showDetails );
 	void setSilence( bool visible, const QString& text );
 	void showCheckIn();
 	//! Only the teacher's StopClient command may hide the card.
@@ -75,12 +75,13 @@ public:
 	QString seat() const { return m_seat; }
 	QString student() const { return m_student; }
 	bool loggedIn() const { return m_loggedIn; }
+	static bool validIdentity( const QString& seat, const QString& student );
 
 Q_SIGNALS:
 	void eventOccurred( const QString& type, const QString& detail, const QString& app );
 	void identityChanged( const QString& seat, const QString& student, bool loggedIn );
-	void quitAuthorized();
-	void scoreRequested();
+	void quitAuthorized( const QString& proof );
+	void scoreRequested( bool showDetails );
 	void callTeacherRequested();
 	void checkInSubmitted( const QString& name );
 	//! Forwarded by the plugin to the teacher machine, which owns the API key.
@@ -102,6 +103,7 @@ private:
 	void requestQuit();
 	void updateStatus();
 	void updateVisibility();
+	void updateLoginButton();
 	void placeOnScreen();
 	bool rosterAccepts( const QString& seat, const QString& name ) const;
 	ClassroomShopView* ensureShopView();
@@ -111,6 +113,7 @@ private:
 	QLabel* m_lockLabel = nullptr;
 	QLabel* m_seatLabel = nullptr;
 	QLabel* m_nameLabel = nullptr;
+	QLabel* m_scoreSummaryLabel = nullptr;
 	QLineEdit* m_seatEdit = nullptr;
 	QLineEdit* m_nameEdit = nullptr;
 	QPushButton* m_loginButton = nullptr;
@@ -130,6 +133,7 @@ private:
 
 	bool m_keyConfigured = false;
 	QString m_className;
+	QString m_identityEpoch;
 	QString m_seat;
 	QString m_student;
 	QJsonObject m_roster;
@@ -140,11 +144,12 @@ private:
 	bool m_locked = false;
 	bool m_allowSelfLogin = true;
 	bool m_aiEnabled = true;
-	bool m_exitProtection = true;
+	bool m_exitProtection = false;
 	QString m_exitAdminUsername;
 	QPoint m_dragPosition;
 	//! The card must stay on screen for as long as the ikeback service runs.
 	QTimer* m_guardTimer = nullptr;
+	QTimer* m_scoreTimer = nullptr;
 	bool m_hideAllowed = false;
 	//! Only one protected-exit dialog at a time - repeated close attempts must
 	//! not stack up modal dialogs on the student desktop.
@@ -174,6 +179,7 @@ private:
 
 	ClassroomAiClient* m_aiClient = nullptr;
 	QTextBrowser* m_view = nullptr;
+	QLabel* m_statusLabel = nullptr;
 	QLineEdit* m_input = nullptr;
 	QPushButton* m_sendButton = nullptr;
 	QVariantList m_history;
@@ -208,7 +214,7 @@ public:
 	//! unchanged (broadcast states carry no per-student balance).
 	void applyCatalog( const QJsonObject& catalog, int balance );
 	void applyReply( bool ok, const QString& message, int balance, const QJsonObject& catalog );
-	void applyImage( const QString& productId, const QString& imageId, const QByteArray& image );
+	void applyImage( const QString& itemId, const QString& imageId, const QByteArray& image );
 	//! Who is signed in: needed to tell "you were outbid" from "you won".
 	void setIdentity( const QString& seat, const QString& student );
 	void setSignedIn( bool signedIn );
@@ -217,7 +223,7 @@ Q_SIGNALS:
 	void refreshRequested();
 	void redeemRequested( const QString& productId );
 	void bidRequested( const QString& auctionId, int amount );
-	void imageRequested( const QString& productId, const QString& imageId );
+	void imageRequested( const QString& itemId, const QString& imageId );
 	//! Something worth showing even while the shop window is closed.
 	void noticeRaised( const QString& text );
 

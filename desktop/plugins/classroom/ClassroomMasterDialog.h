@@ -28,6 +28,7 @@ class QComboBox;
 class QDateEdit;
 class QDialog;
 class QFile;
+class QFrame;
 class QLabel;
 class QProgressBar;
 class QLineEdit;
@@ -35,6 +36,7 @@ class QPlainTextEdit;
 class QPushButton;
 class QListWidget;
 class QSpinBox;
+class QScrollArea;
 class QStackedWidget;
 class QTableWidget;
 class QTimer;
@@ -87,16 +89,38 @@ public:
 	void startCheckInFromToolBar();
 	void beginLesson();
 	void endLesson();
-	bool lessonActive() const { return m_lessonActive; }
+	bool lessonActive() const { return m_currentLessonId.isEmpty() == false; }
+	const QStringList& activeTools() const { return m_activeTools; }
+	int settingsRevision() const { return m_settingsRevision; }
 	Q_INVOKABLE void showPage( const QString& pageName );
+	QString className() const { return currentClassName(); }
+	QString identityEpoch() const { return m_classIdentityEpoch; }
+	void refreshScoresAfterShop() { refreshSeatGrid(); }
 
+	// Toggle state kept by the tool-bar buttons, so one click flips the
+	// behaviour instead of offering a separate "on" and "off" button.
+	bool m_protectionOn = false;
+	bool m_uwfOn = false;
+	bool m_gatewayBlocked = false;
+	bool m_silenceShown = false;
+	bool m_appBlockOn = false;
+	bool m_webBlockOn = false;
+	bool m_muted = false;
+
+Q_SIGNALS:
+	void lessonChanged();
+	void activeToolsChanged();
+
+public:
 	void showCall( const QString& ip, const QString& seat, const QString& student );
 	//! 名册文件被配置器更新后重新加载并同步到所有界面。
 	void reloadRoster();
 	//! 学生自助签到后刷新教师端座位表/状态。
 	void recordStudentIdentity( const QString& className, const QString& seat,
 								const QString& student, bool loggedIn );
+	void studentDiscovered( const QString& hostName, const QString& ip );
 	void syncNow();
+	void recordSettingsAck( const QString& ip, int revision );
 	//! Probes the local ikeback server port and the mobile bridge so "the
 	//! computer cannot be reached" turns into an actionable message instead of
 	//! a red icon with no explanation.
@@ -109,6 +133,10 @@ public:
 							  const QString& deploymentId );
 	void recordProtectionState( const QString& ip, bool enabled );
 	void restoreProtectionStates( const QMap<QString, bool>& states );
+	void recordInternetBlockResult( const QString& address, const QString& host, const QString& operationId,
+									bool requested, bool success, const QString& detail );
+	void recordProtectionResult( const QString& address, const QString& host, const QString& operationId,
+								 const QString& mode, bool enabled, bool success, const QString& detail );
 	//! 学生机真实安装回执，用于替代定时器误报完成。
 	void recordInstallResult( const QString& ip, bool success, const QString& detail );
 	//! 5.2.2: compact dialog with teacher operations and their results
@@ -121,18 +149,6 @@ public:
 	void broadcastShopState( const QString& className = QString{} );
 	//! Refreshes the shop tables after a student redeem/bid changed the book.
 	void refreshShopPanel();
-	//! A redemption moved a student's score: republish it to the seat grid.
-	void refreshScoresAfterShop() { refreshSeatGrid(); }
-
-	// Toggle state kept by the tool-bar buttons, so one click flips the
-	// behaviour instead of offering a separate "on" and "off" button.
-	bool m_protectionOn = false;
-	bool m_uwfOn = false;
-	bool m_gatewayBlocked = false;
-	bool m_silenceShown = false;
-	bool m_appBlockOn = false;
-	bool m_webBlockOn = false;
-	bool m_muted = false;
 	//! Called by the plugin when a student submits the attendance prompt.
 	void recordCheckIn( const QString& className, const QString& seat, const QString& typedName );
 
@@ -150,6 +166,9 @@ private:
 	void setupSystemTab();
 	void setupSeatTab();
 	void replayIdentityEvents();
+	ComputerControlInterfaceList controlInterfaces() const;
+	ComputerControlInterface::Pointer ensureDirectInterface( const QString& ip, const QString& hostName = QString{} );
+	ComputerControlInterfaceList interfacesForIps( const QStringList& ips );
 	void refreshSeatGrid();
 	void refreshUwfStatus();
 	//! 5.2.0 teacher-side parity with the phone: timetable + per-lesson scoring.
@@ -162,11 +181,26 @@ private:
 
 	//! 5.2.0 quick tools. "Client protection" and "UWF" are separate switches.
 	void setupToolsTab();
+	void setupClassroomStatusBar();
+	void restoreClassroomState();
+	bool switchClass( const QString& className );
+	void setCurrentLesson( const QString& lessonId );
+	void persistClassroomState();
+	void updateClassroomStatus();
+	void updateActiveTools();
+	void persistActiveTools();
+	void closeActiveTools();
+	void restoreActiveTools();
+	static QString activeToolName( const QString& id );
 	QStringList toolTargets() const;
 	void sendToTargets( const FeatureMessage& message );
 	void setToolStatus( const QString& text );
 	void setClientProtection( bool enabled );
+	void refreshQuickToggles();
+	void finishProtectionRequest( const QString& operationId, bool timedOut );
 	void setUwfFilter( bool enabled );
+	void setInternetBlock( bool blocked );
+	void finishInternetBlockRequest( const QString& operationId, bool timedOut );
 	void applyFuzzyRules( const QString& key, const QString& text );
 	void openOnTargets( bool website, const QString& target );
 	//! 弹出关键字编辑框：命中关键字即拦截应用/网址。
@@ -240,6 +274,7 @@ private:
 	void lockAll( bool locked );
 	void toggleAi( bool enabled );
 	void pushSettings();
+	void synchronizeSettings( bool force = false );
 	void pushRoster();
 	void pushKey();
 	void pushIdentity( const QString& ip, const QString& seat, const QString& name );
@@ -266,6 +301,9 @@ private:
 	void exportAnalysis();
 	void testAiConnection();
 
+protected:
+	bool eventFilter( QObject* watched, QEvent* event ) override;
+
 	IkebackMasterInterface& m_master;
 	ClassroomConfiguration& m_configuration;
 	ClassroomRoster& m_roster;
@@ -279,9 +317,12 @@ private:
 
 	QString m_sessionId;
 	QString m_currentLessonId;
-	bool m_lessonActive = false;
+	QStringList m_activeTools;
+	int m_settingsRevision = 1;
+	QMap<QString, int> m_settingsAcks;
 	ComputerControlInterfaceList m_actionTargets;
 	bool m_actionTargetsActive = false;
+	bool m_actionSucceeded = true;
 	int m_refreshTicks = 0;
 	QMap<QString, QString> m_status;
 	QMap<QString, QSharedPointer<ComputerControlInterface>> m_directInterfaces;
@@ -290,12 +331,25 @@ private:
 
 	QListWidget* m_navigation = nullptr;
 	QStackedWidget* m_tabs = nullptr;
+	QScrollArea* m_pageScroller = nullptr;
 	QWidget* m_toolsPage = nullptr;
+	QFrame* m_classroomStatusBar = nullptr;
+	QLabel* m_classroomStateLabel = nullptr;
+	QLabel* m_classroomClassLabel = nullptr;
+	QLabel* m_classroomToolsLabel = nullptr;
+	QPushButton* m_lessonButton = nullptr;
+
+	QString m_classComboPlaceholder;
+	QString m_selectedClassName;
+	QString m_classIdentityEpoch;
+	bool m_updatingClassCombos = false;
 
 	QComboBox* m_classCombo = nullptr;
+	QComboBox* m_seatClassCombo = nullptr;
 	QTableWidget* m_rosterTable = nullptr;
 	QLabel* m_keyLabel = nullptr;
 	QLabel* m_sessionLabel = nullptr;
+	QLabel* m_onlineIpLabel = nullptr;
 	QLineEdit* m_quickIp = nullptr;
 	QLineEdit* m_quickSeat = nullptr;
 	QLineEdit* m_quickName = nullptr;
@@ -342,6 +396,8 @@ private:
 
 	ClassroomSeatGrid* m_seatGrid = nullptr;
 	QTableWidget* m_checkInTable = nullptr;
+	QPushButton* m_protectionQuickButton = nullptr;
+	QPushButton* m_gatewayQuickButton = nullptr;
 
 	// Quick tools tab (inserted as the first tab). Buttons no longer live here:
 	// the grouped actions are rendered by the Ikeback Master tool-bar menu.
@@ -355,6 +411,19 @@ private:
 	QLineEdit* m_toolWebsite = nullptr;
 	QMap<QString, QString> m_uwfStatus; //!< seat -> latest UWF report from that machine
 	QMap<QString, bool> m_protectionStatus;
+	QMap<QString, bool> m_uninstallProtectionStatus;
+	QString m_protectionRequestId;
+	bool m_protectionRequested = false;
+	QStringList m_protectionPending;
+	QStringList m_protectionSucceeded;
+	QStringList m_protectionFailed;
+	QMap<QString, QString> m_protectionErrors;
+	QString m_internetBlockRequestId;
+	bool m_internetBlockRequested = false;
+	QStringList m_internetBlockPending;
+	QStringList m_internetBlockSucceeded;
+	QStringList m_internetBlockFailed;
+	QMap<QString, QString> m_internetBlockErrors;
 	QLineEdit* m_lessonTopic = nullptr;
 	QPlainTextEdit* m_lessonRecords = nullptr;
 	QLabel* m_timetableSummary = nullptr;

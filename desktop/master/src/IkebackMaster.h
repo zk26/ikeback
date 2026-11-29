@@ -92,6 +92,11 @@ public:
 
 	const ComputerControlInterfaceList& allComputerControlInterfaces() const override;
 
+	bool addSupplementalComputerControlInterface(
+		const ComputerControlInterface::Pointer& controlInterface ) override;
+	void removeSupplementalComputerControlInterface(
+		const ComputerControlInterface::Pointer& controlInterface ) override;
+
 	ComputerControlInterfaceList selectedComputerControlInterfaces() const override;
 
 	ComputerControlInterfaceList filteredComputerControlInterfaces() const override;

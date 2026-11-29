@@ -280,6 +280,8 @@ QJsonObject ClassroomShopAuction::toStorage() const
 			 { QStringLiteral("startPrice"), startPrice },
 			 { QStringLiteral("minIncrement"), minIncrement },
 			 { QStringLiteral("open"), open },
+			 { QStringLiteral("image"), QString::fromLatin1( image.toBase64() ) },
+			 { QStringLiteral("imageId"), imageId },
 			 { QStringLiteral("bids"), storageArray( bids ) } };
 }
 
@@ -294,6 +296,9 @@ ClassroomShopAuction ClassroomShopAuction::fromStorage( const QJsonObject& objec
 	auction.minIncrement = qBound( 1, object.value( QStringLiteral("minIncrement") ).toInt( 1 ),
 								   static_cast<int>( ClassroomShopBook::MaxIncrement ) );
 	auction.open = object.value( QStringLiteral("open") ).toBool( true );
+	auction.image = QByteArray::fromBase64( object.value( QStringLiteral("image") ).toString().toLatin1() );
+	if( auction.image.size() > ClassroomShopBook::MaxImageBytes ) { auction.image.clear(); }
+	auction.imageId = object.value( QStringLiteral("imageId") ).toString();
 	for( const auto& value : object.value( QStringLiteral("bids") ).toArray() )
 	{
 		if( static_cast<int>( auction.bids.size() ) >= ClassroomShopBook::MaxStoredBids ) { break; }
@@ -321,6 +326,8 @@ QJsonObject ClassroomShopAuction::toJson() const
 		{ QStringLiteral("startPrice"), startPrice },
 		{ QStringLiteral("minIncrement"), minIncrement },
 		{ QStringLiteral("open"), open },
+		{ QStringLiteral("hasImage"), image.isEmpty() == false },
+		{ QStringLiteral("imageId"), imageId },
 		{ QStringLiteral("currentBid"), currentBid() },
 		{ QStringLiteral("minNextBid"), minNextBid() },
 		{ QStringLiteral("bidderSeat"), bidderSeat() },
@@ -767,6 +774,14 @@ QByteArray ClassroomShopBook::productImage( const QString& productId ) const
 }
 
 
+QByteArray ClassroomShopBook::shopImage( const QString& itemId ) const
+{
+	if( const auto* item = product( itemId ) ) { return item->image; }
+	const auto* item = auction( itemId );
+	return item ? item->image : QByteArray{};
+}
+
+
 const ClassroomShopAuction* ClassroomShopBook::auction( const QString& auctionId ) const
 {
 	return shopItemById( m_auctions, auctionId );
@@ -957,7 +972,8 @@ bool ClassroomShopBook::setProductListed( const QString& productId, bool listed 
 }
 
 
-QString ClassroomShopBook::startAuction( const QString& name, int startPrice, int minIncrement )
+QString ClassroomShopBook::startAuction( const QString& name, int startPrice, int minIncrement,
+									   const QByteArray& image )
 {
 	if( m_className.isEmpty() || name.trimmed().isEmpty() ) { return {}; }
 	QLockFile lock( filePath() + QStringLiteral( ".lock" ) );
@@ -996,6 +1012,8 @@ QString ClassroomShopBook::startAuction( const QString& name, int startPrice, in
 	auction.startPrice = qBound( 1, startPrice, static_cast<int>( MaxPrice ) );
 	auction.minIncrement = qBound( 1, minIncrement, static_cast<int>( MaxIncrement ) );
 	auction.open = true;
+	auction.image = image.left( MaxImageBytes );
+	auction.imageId = auction.image.isEmpty() ? QString{} : newShopId();
 
 	m_auctions.append( auction );
 	++m_revision;

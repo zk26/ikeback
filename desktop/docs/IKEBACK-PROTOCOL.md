@@ -75,14 +75,14 @@
 | 15 | `RequestQuit` | W→S | 凭据验证通过后请求退出 worker | — |
 | 16 | `Ping` | 保留 | 心跳占位 | — |
 | 17 | `SetScoreRules` | 保留 / Bridge | 规则下发入口（当前由 `ScoreReply` 承载） | `RulesJson` |
-| 18 | `QueryScore` | W→S→M | 学生端请求积分与明细 | `ClassName`、`Seat`、`Student`、`Host`、`Ip` |
-| 19 | `ScoreReply` | M→S→W | 富文本积分页 HTML（规则未发布时不含规则区块） | `RichText` |
+| 18 | `QueryScore` | W→S→M | 学生端请求积分摘要；`Enabled=true` 时同时请求明细 | `ClassName`、`Seat`、`Student`、`Host`、`Ip`、`Enabled` |
+| 19 | `ScoreReply` | M→S→W | 结构化积分摘要；`Enabled=true` 时附加富文本积分页 HTML | `ClassName`、`Seat`、`Student`、`Enabled`、`ScoreJson`、`RichText` |
 | 20 | `CallTeacher` | W→S→M | 学生呼叫老师 | `ClassName`、`Seat`、`Student`、`Host`、`Ip`、`Message` |
 | 21 | `DismissCall` | 保留 | 清除呼叫提示 | `CallId` |
 | 22 | `ShowSilencePage` | M→S→W | 全屏肃静页 | `Message`、`Enabled` |
 | 23 | `HideSilencePage` | M→S→W | 收起肃静页 | `Enabled` |
 | 24 | `SetMute` | M→S→W | Core Audio 静音/恢复 | `Enabled` |
-| 25 | `SetInternetBlock` | M→S→W | 防火墙出站阻断/恢复 | `Enabled`、`Ip`（教师机 IP 例外） |
+| 25 | `SetInternetBlock` | M→S | SYSTEM Server 执行 Windows 防火墙出站阻断/恢复 | `Enabled`、`Ip`（教师机 IP 例外）、`OperationId` |
 | 26 | `SetUsbInputBlock` | 保留 | 当前走上游 `InputDevicesLock` Feature | `Enabled` |
 | 27 | `StartRemoteControl` | 保留 | 当前走上游 `RemoteControl` Feature / Ctrl+双击 | `TargetIps` |
 | 28 | `StartGroupDemo` | 保留 | 当前走上游 Demo Feature | `GroupId` |
@@ -96,17 +96,25 @@
 | 36 | `SyncReply` | 保留 | 同上 | `SyncDataJson` |
 | 37 | `StartCheckIn` | M→S→W | 教师端「开始签到」，学生机弹出姓名输入框 | `ClassName` |
 | 38 | `CheckInReply` | W→S→M | 学生提交姓名，教师端按「座位号 → 名单姓名」比对 | `ClassName`、`Seat`、`Student`、`CheckInName`、`Host`、`Ip` |
-| 39 | `SetUninstallProtection` | M→S→W | 教师端开启/解除学生端**卸载**保护 | `Enabled` |
-| 40 | `SetExitProtection` | M→S→W | **客户端保护**：禁止学生自行退出 ikeback worker / 悬浮卡片 | `Enabled` |
+| 39 | `SetUninstallProtection` | M→S | SYSTEM Server 写入并读回卸载保护 | `Enabled`、`OperationId` |
+| 40 | `SetExitProtection` | M→S→W | **客户端保护**：禁止学生自行退出 ikeback worker / 悬浮卡片 | `Enabled`、`OperationId` |
 | 41 | `OpenSoftware` | M→S→W | 在学生机打开指定程序 | `SoftwarePath`、`SoftwareArgs` |
 | 42 | `OpenWebsite` | M→S→W | 在学生机打开指定网址 | `Message`(URL) |
 | 43 | `SetAppBlockRules` | M→S→W | 禁用应用（模糊匹配规则数组） | `RulesJson` |
 | 44 | `SetWebBlockRules` | M→S→W | 禁用地址（模糊匹配规则数组） | `RulesJson` |
-| 45 | `ProtectionStateReport` | W→S→M | 客户端保护状态回报 | `Enabled` |
-| 46 | `ApplySession` | M→S→W | 合并的设置 / 名册 / 密钥 / 会话号，替代旧的三连发 | `SettingsJson`、`RosterJson`、`SessionKey`、`SessionId` |
+| 45 | `ProtectionStateReport` | S/W→S→M | 客户端或卸载保护状态回报 | `Mode`、`Enabled`、`Result`、`Reason`、`OperationId`、`Host`、`Ip` |
+| 末尾 | `InternetBlockResult` | S→M | 防火墙实际执行结果 | `Enabled`、`Result`、`Reason`、`OperationId`、`Host` |
+| 46 | `ApplySession` | M→S→W | 合并的设置 / 名册 / 密钥 / 会话号，替代旧的三连发 | `SettingsJson`、`RosterJson`、`KeyConfigured`、`SessionId`、`Revision` |
+| 64 | `SettingsRequest` | W→S→M | 学生启动或重连时请求当前教师端设置 | `Ip` |
+| 65 | `SettingsAck` | W→S→M | 学生确认已应用的设置版本 | `Revision`、`Ip` |
 
 > 新增命令一律追加在枚举末尾，因为枚举数值就是线上协议；旧版 worker 收到
 > 未知命令时走 `default: return false`，不会崩溃。
+
+5.3.3 的 `SetSettings` 增加 `Revision`。教师端只向尚未确认当前版本的在线学生重发；
+学生启动、重连或收到无版本设置时发送 `SettingsRequest`，应用设置后发送
+`SettingsAck`。`AiReply` 的 `AiPhase` 取值为 `queued/running/done/failed`，
+非终态只更新提示，不计入对话历史。
 
 ### 5.2.0 新增 Feature（工具栏）
 
@@ -133,12 +141,21 @@ endSection, colorIndex, room, teacher, note, className}]`，外加本分支的
 `config`（节数 / 大课间 / 午休 / 双作息偏移）与 `revision`。
 教师机端「课表与课堂」页签读写同一文件，两端始终一致。
 
-> `SetUninstallProtection` 收到后，**运行在登录用户交互会话中的**学生端 worker
-> （不是 `LocalSystem`）尝试写 `HKLM\SOFTWARE\ikeback\Student\UninstallProtection` = 1/0。
-> 写入后读回 DWORD 并核对 `QSettings::status()`，失败会写一条活动日志并以
-> `ProtectionStateReport{failed}` 回报教师端——不会再静默显示「已开启」。
-> 因此该保护只在登录账户具备管理员权限时生效。独立的 `uninstall.exe` 启动时读同一 DWORD，
-> 为 1 则弹提示并 `Abort`；卸载器不联网，教师端离线时保护仍然有效。
+> `SetInternetBlock` 由学生端 SYSTEM Server 直接执行 `netsh advfirewall firewall`，
+> 不再交给普通登录用户的 Worker。阻断前必须提供有效的教师机 IPv4 单播地址；
+> IPv4 规则使用排除该地址的两个不重叠范围，同时阻断全部 IPv6，避免 Windows
+> “阻断优先于允许”的规则优先级断开教师控制通道。任一步失败都会回滚新规则。
+> Server 通过 `InternetBlockResult` 回传 `Result` 与 `netsh` 诊断，教师端按
+> `OperationId` 汇总成功、失败和未回执学生机，不再在发送后立即声称“已断开”。
+
+> `SetUninstallProtection` 同样由 SYSTEM Server 写 HKLM 并读回确认；开启时必须存在
+> 有效的超级管理员密钥哈希，否则失败且不清除原有保护。`SetExitProtection` 先由
+> Server 确认 HKLM，再由 Worker 确认 HKCU 与客户端状态。`ProtectionStateReport`
+> 用 `Mode=exit/uninstall` 区分两种保护，并携带 `Result`、`Reason`、`OperationId`。
+> 教师端等待回执后才报告成功。保护与网关回执依赖 5.3.2 的 `OperationId`/`Result`
+> 协议，滚动升级期间应同时升级教师端、服务端和 Worker；旧版本会表现为未回执，不能据此判断成功。
+> 独立 `uninstall.exe` 只读取保护 DWORD：受保护时必须通过密码校验，静默卸载直接拒绝；
+> 密钥缺失或损坏也保持 fail-closed。
 
 > ### 三种「保护」互不相同，请勿混淆
 >
@@ -188,13 +205,25 @@ endSection, colorIndex, room, teacher, note, className}]`，外加本分支的
 | 15 | `Reason` | QString | 40 | `UwfStateJson` | QString(JSON) |
 | 16 | `NewSeat` | QString | 41 | `Progress` | int |
 | 17 | `NewStudent` | QString | 42 | `Result` | QString |
-| 18 | `ScoreJson` | QString(JSON) | 43 | `Revision` | qint64 |
+| 18 | `ScoreJson` | QByteArray(JSON) | 43 | `Revision` | qint64 |
 | 19 | `RulesJson` | QString(JSON) | 44 | `SyncDataJson` | QString(JSON) |
 | 20 | `LessonId` | QString | 45 | `TeacherId` | QString |
 | 21 | `LessonTopic` | QString | 46 | `BridgePort` | int |
 | 22 | `LessonDate` | QString(ISO date) | 47 | `DeviceClass` | QString |
 | 23 | `Delta` | int | 48 | `BlockMinutes` | int |
 | 24 | `Label` | QString | 49 | `CheckInName` | QString |
+| 50 | `KeyConfigured` | bool | 62 | `ShopImageId` | QString |
+| 51 | `AiPayload` | QString(JSON) | 63 | `ShopImageData` | QByteArray(PNG) |
+| 52 | `AiSuccess` | bool | 64 | `DeploymentId` | QString |
+| 53 | `AiAnswer` | QString | 65 | `ManifestJson` | QString(JSON) |
+| 54 | `FileName` | QString | 66 | `RelativePath` | QString |
+| 55 | `FileData` | QByteArray | 67 | `FileSha256` | QString |
+| 56 | `FileSize` | qint64 | 68 | `FileOffset` | qint64 |
+| 57 | `ShopJson` | QByteArray(JSON) | 69 | `ShortcutName` | QString |
+| 58 | `ProductId` | QString | 70 | `ShortcutTarget` | QString |
+| 59 | `AuctionId` | QString | 71 | `DeployPhase` | QString |
+| 60 | `Amount` | int | 72 | `OperationId` | QString |
+| 61 | `ShopAction` | QString | 73 | `AiPhase` | QString |
 
 > `CheckInName` 是学生签到时**自己输入**的姓名，与 `Student`（名单姓名）语义不同；
 > 教师端用 `Seat` 查名单后再比对两者。
@@ -232,7 +261,7 @@ Ikeback 注册表段名固定为 `Classroom`（**不要改**，否则旧配置�
 | `aiEndpoint` | QString | `http://127.0.0.1:11434/v1/chat/completions` |
 | `aiApiKey` | QString（加密落盘） | 空 |
 | `aiModel` | QString | `qwen2.5:7b` |
-| `aiSystemPrompt` / `aiTimeout` | QString / int | 空 / `60` |
+| `aiSystemPrompt` / `aiTimeout` | QString / int | 空 / `300` |
 | `monitoringEnabled` / `captureWindowTitle` / `captureProcess` | bool | `true` |
 | `captureInterval` | int | `5`（秒） |
 | `scoreBaseScore` | int | `100` |
@@ -421,6 +450,8 @@ IKEBACK_DISCOVER
 ```
 
 `rules.published = false` 时学生端 HTML **不输出规则区块**。图片在 `studentHtml()` 里转成 `data:image/...;base64,...` 内联，因此单条 `ScoreReply` 即可携带带图明细，学生端无需落盘。
+
+`ScoreJson` 是 UTF-8 JSON 对象，至少包含 `score`（当前总分）、`baseScore`（基础分）和 `level`（等级名称）。学生卡登录后及每 30 秒发送 `Enabled=false` 的静默查询，只更新卡内摘要；点击「我的成绩」时发送 `Enabled=true`，教师端才附加 `RichText` 明细。`ScoreReply` 的 `ClassName`、`Seat`、`Student` 必须与学生当前身份一致，避免切座或重新登录后旧回复覆盖新身份。
 
 期末报表为 **Excel 2003 SpreadsheetML**（`.xls`，纯文本 XML，无第三方库）：
 表头「序号 | 姓名 | `<M.d 教学内容>` | 目前总积分 | … | 期末总积分」，可选独立出勤列；

@@ -5059,6 +5059,38 @@ Example: [^-]*-(PC[0-9]*)</source>
         <source>The request was cancelled.</source>
         <translation>请求已取消。</translation>
     </message>
+    <message>
+        <source>The connection test was cancelled.</source>
+        <translation>连接测试已取消。</translation>
+    </message>
+    <message>
+        <source>Connection testing is unavailable in proxy mode.</source>
+        <translation>代理模式下无法测试连接。</translation>
+    </message>
+    <message>
+        <source>AI is not configured or the endpoint is invalid.</source>
+        <translation>AI 未配置或接口地址无效。</translation>
+    </message>
+    <message>
+        <source>AI health check failed: %1</source>
+        <translation>AI 健康检查失败：%1</translation>
+    </message>
+    <message>
+        <source>AI health check failed: HTTP %1.</source>
+        <translation>AI 健康检查失败：HTTP %1。</translation>
+    </message>
+    <message>
+        <source>HTTP %1</source>
+        <translation>HTTP %1</translation>
+    </message>
+    <message>
+        <source>AI is not enabled or the message is empty.</source>
+        <translation>AI 未启用或消息为空。</translation>
+    </message>
+    <message>
+        <source>AI is not enabled or configured, or the message is empty.</source>
+        <translation>AI 未启用、未配置或消息为空。</translation>
+    </message>
 </context>
 <context>
     <name>ClassroomBridge</name>
@@ -5081,6 +5113,10 @@ Example: [^-]*-(PC[0-9]*)</source>
     <message>
         <source>missing - start a new lesson</source>
         <translation>未下发 · 请开始新课堂</translation>
+    </message>
+    <message>
+        <source>Bridge on %1:%2 (revision %3, lesson key %4)</source>
+        <translation>桥接服务 %1:%2（修订 %3，课次密钥 %4）</translation>
     </message>
 </context>
 <context>
@@ -5297,6 +5333,10 @@ Example: [^-]*-(PC[0-9]*)</source>
         <source>wrong connection key for seat %1</source>
         <translation>%1 号座位密钥错误</translation>
     </message>
+    <message>
+        <source>Silence</source>
+        <translation>肃静</translation>
+    </message>
 </context>
 <context>
     <name>ClassroomConfigurationPage</name>
@@ -5411,6 +5451,37 @@ Example: [^-]*-(PC[0-9]*)</source>
     <message>
         <source>Timeout (seconds):</source>
         <translation>超时（秒）：</translation>
+    </message>
+</context>
+<context>
+    <name>ClassroomData</name>
+    <message>
+        <source>No seat/name column found in the imported table.</source>
+        <translation>导入表格中未找到座位号或姓名列。</translation>
+    </message>
+    <message>
+        <source>The table has more than %1 rows; the remaining rows were not imported.</source>
+        <translation>表格超过 %1 行，剩余行未导入。</translation>
+    </message>
+    <message>
+        <source>Line %1: row skipped (too many columns or an over-long cell)</source>
+        <translation>第 %1 行：已跳过（列数过多或单元格内容过长）</translation>
+    </message>
+    <message>
+        <source>Line %1: no class name</source>
+        <translation>第 %1 行：缺少班级名称</translation>
+    </message>
+    <message>
+        <source>Line %1: no student name</source>
+        <translation>第 %1 行：缺少学生姓名</translation>
+    </message>
+    <message>
+        <source>Line %1: %2 is not a valid IP address</source>
+        <translation>第 %1 行：%2 不是有效的 IP 地址</translation>
+    </message>
+    <message>
+        <source>Line %1: %2 already uses IP %3 in class %4</source>
+        <translation>第 %1 行：%2 在 %4 班已使用 IP %3</translation>
     </message>
 </context>
 <context>
@@ -6547,6 +6618,244 @@ Example: [^-]*-(PC[0-9]*)</source>
         <source>Hide panel</source>
         <translation>隐藏面板</translation>
     </message>
+    <message>
+        <source>IP %1 is used by seat %2 and seat %3 in class %4. Each student needs a different machine.</source>
+        <translation>IP %1 已分配给 %4 班的座位 %2 和座位 %3。每台学生机只能分配一个座位。</translation>
+    </message>
+    <message>
+        <source>Seat %1 appears twice in class %2.</source>
+        <translation>%2 班的座位 %1 重复出现。</translation>
+    </message>
+    <message>
+        <source>ikeback Master cannot write the global computer directory. Run it as administrator or use the ikeback Configurator. IP addresses can still be reached directly.</source>
+        <translation>iKeback 教师端无法写入全局设备目录。请以管理员身份运行，或使用 iKeback 配置器。仍可通过 IP 地址直接连接。</translation>
+    </message>
+    <message>
+        <source>Import class table</source>
+        <translation>导入班级表格</translation>
+    </message>
+    <message>
+        <source>Tables (*.csv *.txt *.tsv);;CSV files (*.csv);;All files (*)</source>
+        <translation>表格 (*.csv *.txt *.tsv);;CSV 文件 (*.csv);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <source>Nothing could be imported from that file.</source>
+        <translation>未能从该文件导入任何学生。</translation>
+    </message>
+    <message>
+        <source>Paste students from Excel</source>
+        <translation>从 Excel 粘贴学生名单</translation>
+    </message>
+    <message>
+        <source>Select the rows in Excel/WPS and copy them (Ctrl+C), then paste here.
+Columns: class, seat number, student name, IP address. The class column is optional - without it the current class is used.</source>
+        <translation>请在 Excel/WPS 中选中数据行并复制（Ctrl+C），然后粘贴到这里。
+列顺序：班级、座位号、姓名、IP 地址。班级列可留空，留空时使用当前班级。</translation>
+    </message>
+    <message>
+        <source>Nothing could be imported from the pasted text.</source>
+        <translation>未能从粘贴的文本中导入任何学生。</translation>
+    </message>
+    <message>
+        <source>Save import template</source>
+        <translation>保存导入模板</translation>
+    </message>
+    <message>
+        <source>Could not write %1</source>
+        <translation>无法写入 %1</translation>
+    </message>
+    <message>
+        <source>Template saved to %1. Fill it in with Excel/WPS, then use "Import table" or "Paste from Excel".</source>
+        <translation>模板已保存到 %1。请用 Excel/WPS 填写，然后使用“导入表格”或“从 Excel 粘贴”。</translation>
+    </message>
+    <message>
+        <source>Imported %1 students into %2 classes.</source>
+        <translation>已向 %2 个班级导入 %1 名学生。</translation>
+    </message>
+    <message>
+        <source>%1 existing seats were updated.</source>
+        <translation>已更新 %1 个已有座位。</translation>
+    </message>
+    <message>
+        <source>%1 rows were skipped: that IP is already used by another seat in the same class.</source>
+        <translation>已跳过 %1 行：同一班级内该 IP 已分配给其他座位。</translation>
+    </message>
+    <message>
+        <source>IP %1 is already used by seat %2 (%3) in class %4.</source>
+        <translation>IP %1 已分配给 %4 班的座位 %2（%3）。</translation>
+    </message>
+    <message>
+        <source>new mobile bridge key generated</source>
+        <translation>已生成新的手机桥接密钥</translation>
+    </message>
+    <message>
+        <source>%1 (seat %2) added to %3 and signed in on %4.</source>
+        <translation>%1（座位 %2）已加入 %3，并于 %4 登录。</translation>
+    </message>
+    <message>
+        <source>%1 (seat %2) was added to %3 and signed in on %4.</source>
+        <translation>%1（座位 %2）已加入 %3，并于 %4 登录。</translation>
+    </message>
+    <message>
+        <source>Profiles are computed from all lessons in the selected date range. Recent behaviour is weighted more heavily so the suggested layer changes dynamically over multiple lessons.</source>
+        <translation>兴趣画像根据所选日期范围内的全部课次计算，近期行为权重更高，因此推荐等级会随多节课动态变化。</translation>
+    </message>
+    <message>
+        <source>Generate new mobile bridge key</source>
+        <translation>生成新的手机桥接密钥</translation>
+    </message>
+    <message>
+        <source>Checking 127.0.0.1:%1 ...</source>
+        <translation>正在检查 127.0.0.1:%1……</translation>
+    </message>
+    <message>
+        <source>This computer: ikeback Server is reachable on 127.0.0.1:%1 - the red icon should switch to green within a few seconds.</source>
+        <translation>本机：iKeback 服务已在 127.0.0.1:%1 正常响应，红色图标应在几秒内变为绿色。</translation>
+    </message>
+    <message>
+        <source>This computer: NOTHING is listening on 127.0.0.1:%1. The ikeback service/server is not running, which is exactly why this computer shows the red icon and cannot be controlled. Press "Restart ikeback service"; if it still fails, read install.log in the ikeback install directory.</source>
+        <translation>本机：127.0.0.1:%1 没有任何服务监听。iKeback 服务未运行，因此本机显示红标且无法被控制。请点击“重启 iKeback 服务”；若仍失败，请查看安装目录中的 install.log。</translation>
+    </message>
+    <message>
+        <source>Phone: enter IP %1 and port %2 (same Wi-Fi/LAN, no client isolation).</source>
+        <translation>手机：请输入 IP %1 和端口 %2（需处于同一 Wi-Fi/局域网，且不能开启客户端隔离）。</translation>
+    </message>
+    <message>
+        <source>Mobile bridge is not running: tick "Start mobile bridge" and press "Sync now".</source>
+        <translation>手机桥接未运行：请勾选“启动手机桥接”，然后点击“立即同步”。</translation>
+    </message>
+    <message>
+        <source>If OTHER computers cannot connect: allow ikeback in Windows Firewall for the private network, and make sure teacher and students are on the same subnet.</source>
+        <translation>如果其他电脑无法连接：请在 Windows 防火墙中允许 iKeback 访问专用网络，并确认教师机与学生机位于同一子网。</translation>
+    </message>
+    <message>
+        <source>ikeback-wcli.exe was not found next to the Master. Please reinstall ikeback.</source>
+        <translation>教师端目录中未找到 ikeback-wcli.exe，请重新安装 iKeback。</translation>
+    </message>
+    <message>
+        <source>The service could not be restarted. Run ikeback Master as administrator, or restart the computer.</source>
+        <translation>服务重启失败。请以管理员身份运行 iKeback 教师端，或重启电脑。</translation>
+    </message>
+    <message>
+        <source>Restart requested. Wait a few seconds, then press "Check connection" again.</source>
+        <translation>已请求重启服务。请稍等几秒，然后再次点击“检查连接”。</translation>
+    </message>
+    <message>
+        <source>Mobile bridge is switched off. Tick "Start mobile bridge" to let phones connect.</source>
+        <translation>手机桥接已关闭。请勾选“启动手机桥接”以允许手机连接。</translation>
+    </message>
+    <message>
+        <source>The mobile bridge could not be started on %1:%2. Pick another adapter or port, and allow ikeback in the firewall.</source>
+        <translation>无法在 %1:%2 启动手机桥接。请更换网卡或端口，并在防火墙中允许 iKeback。</translation>
+    </message>
+    <message>
+        <source>this computer</source>
+        <translation>本机</translation>
+    </message>
+    <message>
+        <source>Protection requested for %1 students</source>
+        <translation>已请求为 %1 名学生开启保护</translation>
+    </message>
+    <message>
+        <source>Protection release requested for %1 students</source>
+        <translation>已请求为 %1 名学生解除保护</translation>
+    </message>
+    <message>
+        <source>Internet block requested for %1 students</source>
+        <translation>已请求禁止 %1 名学生上网</translation>
+    </message>
+    <message>
+        <source>Internet unblock requested for %1 students</source>
+        <translation>已请求恢复 %1 名学生上网</translation>
+    </message>
+    <message>
+        <source>Some class scores could not be saved. Successful seats were kept; failed seats were: %1</source>
+        <translation>部分班级积分保存失败。已保留成功座位的记录，失败座位：%1</translation>
+    </message>
+    <message>
+        <source>Could not save %1: %2</source>
+        <translation>无法保存 %1：%2</translation>
+    </message>
+    <message>
+        <source>Could not write %1: %2</source>
+        <translation>无法写入 %1：%2</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>无法打开 %1：%2</translation>
+    </message>
+    <message>
+        <source>Could not read %1: %2</source>
+        <translation>无法读取 %1：%2</translation>
+    </message>
+    <message>
+        <source>%1 is not a valid timetable JSON object.</source>
+        <translation>%1 不是有效的课表 JSON 对象。</translation>
+    </message>
+    <message>
+        <source>Could not create the data directory: %1</source>
+        <translation>无法创建数据目录：%1</translation>
+    </message>
+    <message>
+        <source>Could not save the lesson topic.</source>
+        <translation>无法保存课次主题。</translation>
+    </message>
+    <message>
+        <source>Broadcast</source>
+        <translation>屏幕广播</translation>
+    </message>
+    <message>
+        <source>Silence page</source>
+        <translation>肃静页</translation>
+    </message>
+    <message>
+        <source>App block</source>
+        <translation>应用拦截</translation>
+    </message>
+    <message>
+        <source>Site block</source>
+        <translation>网址拦截</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>其他</translation>
+    </message>
+    <message>
+        <source>%1 seat %2 attendance reason</source>
+        <translation>%1 座位 %2 签到备注</translation>
+    </message>
+    <message>
+        <source>%1 seat %2 attendance status</source>
+        <translation>%1 座位 %2 签到状态</translation>
+    </message>
+    <message>
+        <source>The address the phone must use. Pick the network adapter that is on the same Wi-Fi/LAN as the phones.</source>
+        <translation>手机需要访问的地址。请选择与手机处于同一 Wi-Fi/局域网的网卡。</translation>
+    </message>
+    <message>
+        <source>Adapter:</source>
+        <translation>网卡：</translation>
+    </message>
+    <message>
+        <source>Not checked yet.</source>
+        <translation>尚未检查。</translation>
+    </message>
+    <message>
+        <source>Check connection</source>
+        <translation>检查连接</translation>
+    </message>
+    <message>
+        <source>Restart ikeback service</source>
+        <translation>重启 iKeback 服务</translation>
+    </message>
+    <message>
+        <source>Use this when this computer shows a red icon and students cannot be reached. Needs administrator rights.</source>
+        <translation>当本机显示红标且学生机无法连接时使用。需要管理员权限。</translation>
+    </message>
+    <message>
+        <source>Querying local UWF ...</source>
+        <translation>正在查询本机 UWF……</translation>
+    </message>
 </context>
 <context>
     <name>ClassroomPlugin</name>
@@ -6601,6 +6910,14 @@ Example: [^-]*-(PC[0-9]*)</source>
     <message>
         <source>Seat</source>
         <translation>座位</translation>
+    </message>
+    <message>
+        <source>AI is disabled or cancelled by the teacher.</source>
+        <translation>教师已关闭或取消 AI。</translation>
+    </message>
+    <message>
+        <source>AI is processing your request...</source>
+        <translation>AI 正在处理你的请求……</translation>
     </message>
 </context>
 <context>

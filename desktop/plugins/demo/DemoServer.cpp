@@ -73,6 +73,9 @@ DemoServer::DemoServer( int vncServerPort, const Password& vncServerPassword, co
 	m_maxKBytesPerSecond = std::max(1, bandwidthLimit) * BytesPerMB / BytesPerKB;
 
 	connect( m_vncServerSocket, &QTcpSocket::readyRead, this, &DemoServer::readFromVncServer );
+	connect( m_vncServerSocket, &QTcpSocket::errorOccurred, this, [this]( QAbstractSocket::SocketError error ) {
+		vWarning() << "VNC server connection error" << error << m_vncServerSocket->errorString();
+	} );
 
 	connect( &m_framebufferUpdateTimer, &QTimer::timeout, this, &DemoServer::requestFramebufferUpdate );
 

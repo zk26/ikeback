@@ -95,7 +95,7 @@ def splash(source):
 
     title = font(40, bold=True)
     centre = lambda txt, fnt: (width - draw.textlength(txt, font=fnt)) / 2
-    draw.text((centre("ikeback", title), 214), "ikeback", font=title, fill=WHITE)
+    draw.text((centre("ikee课堂", title), 214), "ikee课堂", font=title, fill=WHITE)
     tagline = font(18)
     draw.text((centre("课堂看得见 · 成长记得下", tagline), 272),
               "课堂看得见 · 成长记得下", font=tagline, fill=SUBTEXT)
@@ -124,6 +124,11 @@ def main():
             os.path.join(IKEBACK, "core", "resources", f"icon{size}.png"),
             square_icon(source, size),
         )
+
+    write_png(
+        os.path.join(IKEBACK, "master", "resources", "app-icon.png"),
+        source.resize((256, 256), Image.LANCZOS),
+    )
 
     for relative in (
         os.path.join("master", "data", "ikeback-master.png"),

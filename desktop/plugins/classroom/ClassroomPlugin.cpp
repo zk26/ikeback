@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QDockWidget>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
@@ -22,6 +23,8 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QFileSystemWatcher>
@@ -86,6 +89,7 @@ static constexpr int MaxWorkerRestartFailures = 5;
 
 static void persistAdminKeyHash( const QJsonObject& settingsObject );
 static QJsonObject withLocalStudentProtection( QJsonObject settingsObject );
+static QString shopMachineAddress( const ComputerControlInterface::Pointer& controlInterface );
 
 static QString portableAppsRoot()
 {
@@ -256,6 +260,12 @@ ClassroomPlugin::ClassroomPlugin( QObject* parent ) :
 	m_features( { m_clientFeature, m_consoleFeature, m_checkInFeature, m_operationLogFeature, m_endLessonFeature } ),
 	m_hostName( QHostInfo::localHostName() )
 {
+	if( IkebackCore::component() == IkebackCore::Component::Server )
+	{
+		m_internetBlockWatcher = new QFutureWatcher<QPair<bool, QString>>( this );
+		connect( m_internetBlockWatcher, &QFutureWatcherBase::finished, this,
+				 [this]() { finishInternetBlock(); } );
+	}
 	m_ipAddress = localIpAddress();
 	buildQuickActionFeatures();
 
@@ -389,6 +399,7 @@ void ClassroomPlugin::buildQuickActionFeatures()
 
 ClassroomPlugin::~ClassroomPlugin()
 {
+	if( m_internetBlockWatcher ) { m_internetBlockWatcher->waitForFinished(); }
 	if( m_trayIcon )
 	{
 		delete m_trayIcon;
@@ -522,6 +533,7 @@ void ClassroomPlugin::registerDiscoveredHost( const QString& hostName, const QSt
 {
 	const auto sanitizedIp = Classroom::sanitizeUnicastIp( ip );
 	if( sanitizedIp.isEmpty() ) { return; }
+	if( m_dialog ) { m_dialog->studentDiscovered( hostName, sanitizedIp ); }
 
 	// Throttle: a machine that keeps beaconing must not rewrite the directory
 	// every five seconds.
@@ -639,8 +651,9 @@ bool ClassroomPlugin::controlFeature( Feature::Uid featureUid, Operation operati
 	{
 		message.addArgument( Argument::SettingsJson,
 							 QString::fromUtf8( QJsonDocument( ClassroomSettings::forStudents(
-								 ClassroomSettings::fromConfiguration( m_configuration ) ) ).
+								 settings()->object() ) ).
 												toJson( QJsonDocument::Compact ) ) );
+		message.addArgument( Argument::Revision, m_dialog ? m_dialog->settingsRevision() : 1 );
 		// The lesson key is generated into settings.json (DPAPI protected), not
 		// into the registry-backed Ikeback configuration. Check both so a student
 		// card still knows a lesson is active after a fresh console restart.
@@ -663,6 +676,12 @@ bool ClassroomPlugin::startFeature( IkebackMasterInterface& master, const Featur
 		const auto currentClass = settings()->object().value( QStringLiteral("className") ).toString();
 		ClassroomSignInDialog dialog( classNames, currentClass, roster()->toJsonArray(), master.mainWindow() );
 		if( dialog.exec() != QDialog::Accepted ) { return true; }
+		if( ClassroomClientWidget::validIdentity( dialog.seat(), dialog.studentName() ) == false )
+		{
+			QMessageBox::warning( master.mainWindow(), Classroom::productName(),
+				tr( "请同时输入座位号和姓名。" ) );
+			return true;
+		}
 
 		auto message = Classroom::message( Command::SetIdentity );
 		message.addArgument( Argument::ClassName, dialog.className() );
@@ -766,9 +785,6 @@ ClassroomMasterDialog* ClassroomPlugin::ensureConsoleDialog( IkebackMasterInterf
 		m_dialog->setWindowTitle( Classroom::productName() );
 		m_dialog->restoreProtectionStates( m_studentProtectionByAddress );
 		master.setClassroomPage( m_dialog.data() );
-		connect( m_dialog.data(), &ClassroomMasterDialog::hideRequested, m_dialog.data(), [this]() {
-			if( m_dialog ) { m_dialog->hide(); }
-		} );
 	}
 
 	if( show )
@@ -785,7 +801,10 @@ ClassroomMasterDialog* ClassroomPlugin::ensureConsoleDialog( IkebackMasterInterf
 		stateMessage.addArgument( Argument::SettingsJson,
 								  QString::fromUtf8( QJsonDocument( ClassroomSettings::forStudents( settings()->object() ) ).
 													 toJson( QJsonDocument::Compact ) ) );
+		stateMessage.addArgument( Argument::Revision, m_dialog->settingsRevision() );
 		stateMessage.addArgument( Argument::RosterJson, roster()->toJson() );
+		stateMessage.addArgument( Argument::ClassName, m_dialog->className() )
+				   .addArgument( Argument::IdentityEpoch, m_dialog->identityEpoch() );
 		stateMessage.addArgument( Argument::KeyConfigured,
 								  settings()->object().value( QStringLiteral("sessionKey") ).toString().isEmpty() == false );
 		stateMessage.addArgument( Argument::SessionId,
@@ -947,22 +966,69 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackServerInterface& server, cons
 #ifdef Q_OS_WIN
 	if( command == Command::SetExitProtection )
 	{
+		const auto enabled = message.argument( Argument::Enabled ).toBool();
 		QSettings machine( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
 						   QSettings::Registry64Format );
-		machine.setValue( QStringLiteral("ExitProtection"), message.argument( Argument::Enabled ).toBool() );
-		machine.sync();
+		QSettings credentials( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
+							   QSettings::Registry64Format );
+		const auto canProtect = enabled == false ||
+			ClassroomSecrets::adminKeyHashConfigured( credentials.value( QStringLiteral("AdminKeyHash") ).toString() );
+		auto confirmed = false;
+		auto actual = machine.value( QStringLiteral("ExitProtection") ).toBool();
+		auto reason = QString{};
+		if( canProtect == false )
+		{
+			reason = QStringLiteral("A valid configured administrator key is required");
+		}
+		else
+		{
+			machine.setValue( QStringLiteral("ExitProtection"), enabled );
+			machine.sync();
+			actual = machine.value( QStringLiteral("ExitProtection") ).toBool();
+			confirmed = machine.status() == QSettings::NoError && actual == enabled;
+			if( confirmed == false ) { reason = QStringLiteral("HKLM ExitProtection write was not confirmed"); }
+		}
+		auto reply = Classroom::message( Command::ProtectionStateReport );
+		reply.addArgument( Argument::Mode, QStringLiteral("exit") )
+			 .addArgument( Argument::OperationId, message.argument( Argument::OperationId ).toString() )
+			 .addArgument( Argument::Enabled, actual )
+			 .addArgument( Argument::Result, confirmed ? QStringLiteral("ok") : QStringLiteral("failed") )
+			 .addArgument( Argument::Reason, reason )
+			 .addArgument( Argument::Host, QHostInfo::localHostName() );
+		server.sendFeatureMessageReply( messageContext, reply );
+		if( confirmed == false ) { return true; }
 	}
 	if( command == Command::SetUninstallProtection )
 	{
+		const auto protect = message.argument( Argument::Enabled ).toBool();
 		QSettings machine( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
 						   QSettings::Registry64Format );
-		const auto protect = message.argument( Argument::Enabled ).toBool();
-		if( protect == false ||
-			ClassroomSecrets::adminKeyHashConfigured( machine.value( QStringLiteral("AdminKeyHash") ).toString() ) )
+		const auto canProtect = protect == false ||
+			ClassroomSecrets::adminKeyHashConfigured( machine.value( QStringLiteral("AdminKeyHash") ).toString() );
+		auto confirmed = false;
+		auto actual = machine.value( QStringLiteral("UninstallProtection") ).toBool();
+		auto reason = QString{};
+		if( canProtect == false )
+		{
+			reason = QStringLiteral("A valid configured administrator key is required");
+		}
+		else
 		{
 			machine.setValue( QStringLiteral("UninstallProtection"), protect );
 			machine.sync();
+			actual = machine.value( QStringLiteral("UninstallProtection") ).toBool();
+			confirmed = machine.status() == QSettings::NoError && actual == protect;
+			if( confirmed == false ) { reason = QStringLiteral("HKLM UninstallProtection write was not confirmed"); }
 		}
+		auto reply = Classroom::message( Command::ProtectionStateReport );
+		reply.addArgument( Argument::Mode, QStringLiteral("uninstall") )
+			 .addArgument( Argument::OperationId, message.argument( Argument::OperationId ).toString() )
+			 .addArgument( Argument::Enabled, actual )
+			 .addArgument( Argument::Result, confirmed ? QStringLiteral("ok") : QStringLiteral("failed") )
+			 .addArgument( Argument::Reason, reason )
+			 .addArgument( Argument::Host, QHostInfo::localHostName() );
+		server.sendFeatureMessageReply( messageContext, reply );
+		return true;
 	}
 #endif
 	if( command == Command::StopClient )
@@ -979,6 +1045,14 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackServerInterface& server, cons
 		if( m_watchdog && m_watchdog->isActive() == false ) { m_watchdog->start(); }
 	}
 
+	// The Server owns the classroom service token. Firewall changes must run here,
+	// not in the interactive session Worker where netsh normally lacks elevation.
+	if( command == Command::SetInternetBlock )
+	{
+		queueInternetBlock( messageContext, message );
+		return true;
+	}
+
 	// StopClient may only be delivered to an EXISTING worker. Forwarding it
 	// unconditionally used to start a brand new session worker just so that
 	// worker could hide the card again.
@@ -988,6 +1062,48 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackServerInterface& server, cons
 		server.featureWorkerManager().sendMessageToUnmanagedSessionWorker( message );
 	}
 	return true;
+}
+
+
+void ClassroomPlugin::queueInternetBlock( const MessageContext& context, const FeatureMessage& message )
+{
+	m_internetBlockQueue.enqueue( qMakePair( context, message ) );
+	startNextInternetBlock();
+}
+
+
+void ClassroomPlugin::startNextInternetBlock()
+{
+	if( m_internetBlockWatcher == nullptr || m_internetBlockQueue.isEmpty() ||
+		m_internetBlockWatcher->isRunning() )
+	{
+		return;
+	}
+	const FeatureMessage message( m_internetBlockQueue.head().second );
+	const auto requested = message.argument( Argument::Enabled ).toBool();
+	const auto teacherIp = message.argument( Argument::Ip ).toString();
+	m_internetBlockWatcher->setFuture( QtConcurrent::run( [requested, teacherIp]() {
+		const auto ok = ClassroomSystem::setInternetBlock( requested, teacherIp );
+		return qMakePair( ok, ok ? QString{} : ClassroomSystem::lastError() );
+	} ) );
+}
+
+
+void ClassroomPlugin::finishInternetBlock()
+{
+	if( m_internetBlockQueue.isEmpty() || m_server == nullptr ) { return; }
+	const QPair<MessageContext, FeatureMessage> request( m_internetBlockQueue.dequeue() );
+	const auto result = m_internetBlockWatcher->result();
+	const auto& message = request.second;
+	const auto requested = message.argument( Argument::Enabled ).toBool();
+	auto reply = Classroom::message( Command::InternetBlockResult );
+	reply.addArgument( Argument::OperationId, message.argument( Argument::OperationId ).toString() )
+		 .addArgument( Argument::Enabled, requested )
+		 .addArgument( Argument::Result, result.first ? QStringLiteral("ok") : QStringLiteral("failed") )
+		 .addArgument( Argument::Reason, result.second )
+		 .addArgument( Argument::Host, m_hostName );
+	m_server->sendFeatureMessageReply( request.first, reply );
+	QTimer::singleShot( 0, this, [this]() { startNextInternetBlock(); } );
 }
 
 
@@ -1006,6 +1122,8 @@ bool ClassroomPlugin::handleFeatureMessageFromWorker( IkebackServerInterface& se
 	case Command::CheckInReply:
 	case Command::UwfStatusReport:
 	case Command::ProtectionStateReport:
+	case Command::SettingsRequest:
+	case Command::SettingsAck:
 	case Command::AiPrompt:
 	case Command::ShopQuery:
 	case Command::ShopRedeem:
@@ -1026,12 +1144,32 @@ bool ClassroomPlugin::handleFeatureMessageFromWorker( IkebackServerInterface& se
 		return true;
 
 	case Command::RequestQuit:
+	{
+#ifdef Q_OS_WIN
+		QSettings policy( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
+						  QSettings::Registry64Format );
+		const bool protectedExit = policy.contains( QStringLiteral("ExitProtection") ) &&
+			policy.value( QStringLiteral("ExitProtection") ).toBool();
+		if( protectedExit )
+		{
+			QSettings credentials( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
+								   QSettings::Registry64Format );
+			const auto hash = credentials.value( QStringLiteral("AdminKeyHash") ).toString().trimmed().toLower();
+			const auto proof = message.argument( Argument::ExitProof ).toString();
+			if( ClassroomSecrets::adminKeyHashConfigured( hash ) == false ||
+				ClassroomSecrets::verifyAdminKey( proof, hash ) == false )
+			{
+				return true;
+			}
+		}
+#endif
 		m_stopAllowed = true;
 		if( m_watchdog ) { m_watchdog->stop(); }
 		QTimer::singleShot( 0, this, [&server]() {
 			server.featureWorkerManager().stopWorker( clientFeatureUid() );
 		} );
 		return true;
+	}
 
 	default:
 		return false;
@@ -1039,32 +1177,98 @@ bool ClassroomPlugin::handleFeatureMessageFromWorker( IkebackServerInterface& se
 }
 
 
-static QString shopMachineAddress( const ComputerControlInterface::Pointer& controlInterface );
-
 bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer computerControlInterface,
-											const FeatureMessage& message )
+										const FeatureMessage& message )
 {
 	if( message.featureUid() != clientFeatureUid() ) { return false; }
 
 	const auto command = message.command<Command>();
+	if( command == Command::InternetBlockResult )
+	{
+		const auto address = shopMachineAddress( computerControlInterface );
+		const auto reportedIp = message.argument( Argument::Ip ).toString().trimmed();
+		const auto ip = reportedIp.isEmpty() ? address : reportedIp;
+		const auto host = message.argument( Argument::Host ).toString();
+		const auto success = message.argument( Argument::Result ).toString() == QStringLiteral("ok");
+		const auto requested = message.argument( Argument::Enabled ).toBool();
+		const auto operationId = message.argument( Argument::OperationId ).toString();
+		const auto detail = message.argument( Argument::Reason ).toString();
+		if( m_dialog )
+		{
+			m_dialog->recordInternetBlockResult( address, host, operationId, requested, success, detail );
+		}
+		ClassroomEvent event;
+		event.timestamp = QDateTime::currentDateTime();
+		event.ip = ip;
+		event.host = host;
+		event.type = EventType::internet();
+		event.detail = success
+			? ( requested ? QStringLiteral("Internet block enabled") : QStringLiteral("Internet block disabled") )
+			: QStringLiteral("Internet block failed: %1").arg( detail );
+		store()->append( event );
+		Q_EMIT eventReceived();
+		return true;
+	}
 	if( command == Command::ProtectionStateReport )
 	{
-		const auto enabled = message.argument( Argument::Enabled ).toBool();
-		const auto ip = message.argument( Argument::Ip ).toString();
+		const auto address = shopMachineAddress( computerControlInterface );
+		const auto reportedIp = message.argument( Argument::Ip ).toString().trimmed();
+		const auto ip = reportedIp.isEmpty() ? address : reportedIp;
 		const auto host = message.argument( Argument::Host ).toString();
-		for( const auto& key : QStringList{ shopMachineAddress( computerControlInterface ), ip, host } )
+		const auto mode = message.argument( Argument::Mode ).toString();
+		const auto uninstall = mode == QStringLiteral("uninstall");
+		const auto result = message.argument( Argument::Result ).toString();
+		const auto success = result != QStringLiteral("failed");
+		const auto enabled = message.argument( Argument::Enabled ).toBool();
+		const auto operationId = message.argument( Argument::OperationId ).toString();
+		const auto detail = message.argument( Argument::Reason ).toString();
+		if( uninstall == false )
 		{
-			if( key.trimmed().isEmpty() == false ) { m_studentProtectionByAddress.insert( key.trimmed(), enabled ); }
+			for( const auto& key : QStringList{ address, ip, host } )
+			{
+				if( key.trimmed().isEmpty() == false ) { m_studentProtectionByAddress.insert( key.trimmed(), enabled ); }
+			}
+			if( m_dialog ) { m_dialog->recordProtectionState( ip, enabled ); }
 		}
-		if( m_dialog ) { m_dialog->recordProtectionState( ip, enabled ); }
+		if( m_dialog )
+		{
+			m_dialog->recordProtectionResult( address, host, operationId,
+				uninstall ? QStringLiteral("uninstall") : QStringLiteral("exit"), enabled, success, detail );
+		}
 		ClassroomEvent event;
 		event.timestamp = QDateTime::currentDateTime();
 		event.ip = ip;
 		event.host = host;
 		event.type = EventType::protection();
-		event.detail = enabled ? QStringLiteral("student protection enabled") : QStringLiteral("student protection disabled");
+		const auto kind = uninstall ? QStringLiteral("uninstall") : QStringLiteral("client");
+		event.detail = success
+			? QStringLiteral("%1 protection %2").arg( kind, enabled ? QStringLiteral("enabled") : QStringLiteral("disabled") )
+			: QStringLiteral("%1 protection FAILED: %2").arg( kind, detail );
 		store()->append( event );
 		Q_EMIT eventReceived();
+		return true;
+	}
+	if( command == Command::SettingsRequest )
+	{
+		if( computerControlInterface == nullptr ) { return true; }
+		auto reply = Classroom::message( Command::SetSettings );
+		reply.addArgument( Argument::SettingsJson,
+			QString::fromUtf8( QJsonDocument( ClassroomSettings::forStudents( settings()->object() ) ).
+				toJson( QJsonDocument::Compact ) ) );
+		reply.addArgument( Argument::Revision, m_dialog ? m_dialog->settingsRevision() : 1 );
+		computerControlInterface->sendFeatureMessage( reply );
+		return true;
+	}
+	if( command == Command::SettingsAck )
+	{
+		if( m_dialog )
+		{
+			const auto address = shopMachineAddress( computerControlInterface );
+			const auto reportedIp = message.argument( Argument::Ip ).toString().trimmed();
+			const auto revision = message.argument( Argument::Revision ).toInt();
+			m_dialog->recordSettingsAck( address, revision );
+			if( reportedIp.isEmpty() == false ) { m_dialog->recordSettingsAck( reportedIp, revision ); }
+		}
 		return true;
 	}
 	if( command == Command::ShopQuery || command == Command::ShopRedeem ||
@@ -1078,20 +1282,56 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 		const auto className = message.argument( Argument::ClassName ).toString();
 		const auto seat = message.argument( Argument::Seat ).toString();
 		const auto student = message.argument( Argument::Student ).toString();
+		const auto showDetails = message.argument( Argument::Enabled ).toBool();
 		ClassroomScoreBook book( dataDirectory() );
-		book.load( className );
+		const auto available = book.load( className );
+		const auto score = book.total( seat );
+		const QJsonObject summary{
+			{ QStringLiteral("available"), available },
+			{ QStringLiteral("score"), score },
+			{ QStringLiteral("baseScore"), book.rules().baseScore },
+			{ QStringLiteral("level"), book.levelName( score ) }
+		};
 		auto reply = Classroom::message( Command::ScoreReply );
-		reply.addArgument( Argument::RichText, book.studentHtml( seat, student ) );
+		reply.addArgument( Argument::ClassName, className )
+			 .addArgument( Argument::Seat, seat )
+			 .addArgument( Argument::Student, student )
+			 .addArgument( Argument::Enabled, showDetails )
+			 .addArgument( Argument::ScoreJson, QJsonDocument( summary ).toJson( QJsonDocument::Compact ) );
+		if( showDetails )
+		{
+			reply.addArgument( Argument::RichText, available ? book.studentHtml( seat, student ) :
+				QStringLiteral("<p>暂时无法读取积分明细，请联系老师检查教师机成绩文件。</p>") );
+		}
 		if( computerControlInterface ) { computerControlInterface->sendFeatureMessage( reply ); }
 		return true;
 	}
 
 	if( command == Command::AiPrompt )
 	{
+		if( computerControlInterface == nullptr ) { return true; }
+		const auto sendAiReply = [computerControlInterface]( bool success, const QString& answer,
+														   const QString& phase ) {
+			auto reply = Classroom::message( Command::AiReply );
+			reply.addArgument( Argument::AiSuccess, success )
+				 .addArgument( Argument::AiAnswer, answer.left( 8000 ) )
+				 .addArgument( Argument::AiPhase, phase );
+			computerControlInterface->sendFeatureMessage( reply );
+		};
+
+		ClassroomAiClient::Settings fallback;
+		const auto aiSettings = ClassroomAiClient::Settings::fromJson( settings()->object(), fallback );
+		if( ClassroomAiClient::teacherRequestsEnabled() == false || aiSettings.enabled == false )
+		{
+			sendAiReply( false, tr( "AI is disabled or cancelled by the teacher." ), AiPhase::failed() );
+			return true;
+		}
+
 		// The teacher machine owns the model endpoint and API key. Students only
 		// send a prompt + short history over the existing Ikeback feature channel.
 		const auto payload = QJsonDocument::fromJson(
 			message.argument( Argument::AiPayload ).toString().toUtf8() ).object();
+		const auto prompt = payload.value( QStringLiteral("prompt") ).toString().left( 4000 );
 		QVariantList history;
 		const auto items = payload.value( QStringLiteral("history") ).toArray();
 		for( int index = 0; index < qMin( 20, static_cast<int>( items.size() ) ); ++index )
@@ -1103,18 +1343,29 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 			history.append( entry );
 		}
 
+		if( aiSettings.endpoint.isEmpty() || prompt.trimmed().isEmpty() )
+		{
+			sendAiReply( false, tr( "AI is not configured or the message is empty." ), AiPhase::failed() );
+			return true;
+		}
+
+		const auto className = ClassroomAiClient::sanitizeHeaderValue( message.argument( Argument::ClassName ).toString() );
+		const auto seat = ClassroomAiClient::sanitizeHeaderValue( message.argument( Argument::Seat ).toString() );
+		const auto student = ClassroomAiClient::sanitizeHeaderValue( message.argument( Argument::Student ).toString() );
+
 		auto* client = new ClassroomAiClient( this );
-		ClassroomAiClient::Settings fallback;
-		client->setSettings( ClassroomAiClient::Settings::fromJson( settings()->object(), fallback ) );
+		client->setSettings( aiSettings );
+		client->setStudentIdentity( className, seat, student );
 		connect( client, &ClassroomAiClient::finished, this,
-				 [this, client, computerControlInterface]( bool success, const QString& answer ) {
+				 [client, sendAiReply]( bool success, const QString& answer ) {
 					 client->deleteLater();
-					 auto reply = Classroom::message( Command::AiReply );
-					 reply.addArgument( Argument::AiSuccess, success )
-						  .addArgument( Argument::AiAnswer, answer.left( 8000 ) );
-					 if( computerControlInterface ) { computerControlInterface->sendFeatureMessage( reply ); }
+					 sendAiReply( success, answer, success ? AiPhase::done() : AiPhase::failed() );
 				 } );
-		client->chat( history, payload.value( QStringLiteral("prompt") ).toString().left( 4000 ) );
+
+		// There is no scheduler queue. The request is about to start, so report
+		// the nonterminal state now; finished() sends the one terminal result.
+		sendAiReply( false, tr( "AI is processing your request..." ), AiPhase::running() );
+		client->chat( history, prompt );
 
 		ClassroomEvent event;
 		event.timestamp = QDateTime::currentDateTime();
@@ -1179,6 +1430,8 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 		// FeatureMessage 的参数是 QVariant（没有默认值重载），必须直接 toBool()。
 		const auto loggedIn = message.argument( Argument::Enabled ).toBool();
 		const auto className = message.argument( Argument::ClassName ).toString().trimmed();
+		const auto identityEpoch = message.argument( Argument::IdentityEpoch ).toString();
+		if( m_dialog && identityEpoch.isEmpty() == false && identityEpoch != m_dialog->identityEpoch() ) { return true; }
 		const auto seat = message.argument( Argument::Seat ).toString().trimmed();
 		const auto student = message.argument( Argument::Student ).toString().trimmed();
 		ClassroomEvent event;
@@ -1286,7 +1539,12 @@ static QString shopMachineAddress( const ComputerControlInterface::Pointer& cont
 {
 	if( controlInterface.isNull() ) { return {}; }
 	const auto address = controlInterface->computer().hostAddress().toString().trimmed();
-	return address.isEmpty() ? controlInterface->computer().hostName().trimmed() : address;
+	if( address.isEmpty() == false && address != QLatin1String("0.0.0.0") &&
+		address != QLatin1String("::") )
+	{
+		return address;
+	}
+	return controlInterface->computer().hostName().trimmed();
 }
 
 
@@ -1311,6 +1569,16 @@ void ClassroomPlugin::handleShopRequest( const FeatureMessage& message,
 {
 	const auto command = message.command<Command>();
 	const auto className = message.argument( Argument::ClassName ).toString().trimmed();
+	if( m_dialog && className != m_dialog->className() )
+	{
+		auto reply = Classroom::message( Command::ShopReply );
+		reply.addArgument( Argument::ClassName, className )
+			.addArgument( Argument::ShopAction, Classroom::ShopAction::query() )
+			.addArgument( Argument::Result, Classroom::ShopAction::failed() )
+			.addArgument( Argument::Message, tr( "班级已切换，请重新签到。" ) );
+		if( computerControlInterface ) { computerControlInterface->sendFeatureMessage( reply ); }
+		return;
+	}
 	const auto seat = message.argument( Argument::Seat ).toString().trimmed();
 	const auto student = message.argument( Argument::Student ).toString().trimmed();
 	const auto machine = computerControlInterface ?
@@ -1332,6 +1600,39 @@ void ClassroomPlugin::handleShopRequest( const FeatureMessage& message,
 			 .addArgument( Argument::TotalScore, -1 );
 		if( computerControlInterface ) { computerControlInterface->sendFeatureMessage( reply ); }
 		return;
+	}
+
+	// A student can sign in while the Master is closed. Restore its binding from
+	// the latest persisted identity event instead of rejecting every shop query.
+	if( computerControlInterface )
+	{
+		const auto machine = shopMachineAddress( computerControlInterface );
+		if( m_studentIdentityByAddress.contains( machine ) == false )
+		{
+			ClassroomEvent latest;
+			bool found = false;
+			for( const auto& event : store()->load( QDate::currentDate().addDays( -7 ), QDate::currentDate() ) )
+			{
+				if( ( event.type == EventType::assign() || event.type == EventType::logout() ) &&
+					( event.ip == machine || event.host == machine ||
+					  event.host == message.argument( Argument::Host ).toString() ||
+					  event.ip == message.argument( Argument::Ip ).toString() ) )
+				{
+					latest = event;
+					found = true;
+				}
+			}
+			if( found )
+			{
+				const auto identity = QVector<QString>{ latest.className, latest.seat, latest.student };
+				for( const auto& key : QStringList{ machine, latest.ip, latest.host } )
+				{
+					if( key.trimmed().isEmpty() ) { continue; }
+					if( latest.type == EventType::assign() ) { m_studentIdentityByAddress.insert( key.trimmed(), identity ); }
+					else { m_studentIdentityByAddress.remove( key.trimmed() ); }
+				}
+			}
+		}
 	}
 
 	// Identity follows the same rule as the floating card's sign-in: seat and
@@ -1356,22 +1657,25 @@ void ClassroomPlugin::handleShopRequest( const FeatureMessage& message,
 		return QJsonDocument( book.catalogJson() ).toJson( QJsonDocument::Compact );
 	};
 
-	// --------------------------------------------------------- product image
+	// ------------------------------------------------------ catalog image
 	if( command == Command::ShopImageQuery )
 	{
-		const auto productId = message.argument( Argument::ProductId ).toString();
+		const auto itemId = message.argument( Argument::ProductId ).toString();
 		const auto imageId = message.argument( Argument::ShopImageId ).toString();
-		const auto* product = book.product( productId );
-		const bool imageOk = identityOk && product != nullptr && product->imageId == imageId &&
-							 product->image.isEmpty() == false;
+		const auto* product = book.product( itemId );
+		const auto* auction = product == nullptr ? book.auction( itemId ) : nullptr;
+		const auto expectedImageId = product ? product->imageId : ( auction ? auction->imageId : QString{} );
+		const auto image = book.shopImage( itemId );
+		const bool imageOk = identityOk && imageId.isEmpty() == false && expectedImageId == imageId &&
+							 image.isEmpty() == false;
 		auto reply = Classroom::message( Command::ShopImageReply );
 		reply.addArgument( Argument::ClassName, className )
-			 .addArgument( Argument::ProductId, productId )
+			 .addArgument( Argument::ProductId, itemId )
 			 .addArgument( Argument::ShopImageId, imageId )
 			 .addArgument( Argument::Result, imageOk ? Classroom::ShopAction::ok()
 													: Classroom::ShopAction::failed() )
-			 .addArgument( Argument::Message, imageOk ? QString{} : tr( "商品图片不存在或身份已失效。" ) )
-			 .addArgument( Argument::ShopImageData, imageOk ? product->image : QByteArray{} );
+			 .addArgument( Argument::Message, imageOk ? QString{} : tr( "商品或拍品图片不存在或身份已失效。" ) )
+			 .addArgument( Argument::ShopImageData, imageOk ? image : QByteArray{} );
 		send( reply );
 		return;
 	}
@@ -1505,6 +1809,7 @@ void ClassroomPlugin::ensureClientUi( IkebackWorkerInterface& worker )
 				 if( m_worker == nullptr ) { return; }
 				 auto report = Classroom::message( Command::ReportIdentity );
 				 report.addArgument( Argument::ClassName, m_className )
+					   .addArgument( Argument::IdentityEpoch, m_identityEpoch )
 					   .addArgument( Argument::Seat, seat )
 					   .addArgument( Argument::Student, student )
 					   .addArgument( Argument::Enabled, loggedIn )
@@ -1512,17 +1817,21 @@ void ClassroomPlugin::ensureClientUi( IkebackWorkerInterface& worker )
 					   .addArgument( Argument::Ip, m_ipAddress );
 				 m_worker->sendFeatureMessageReply( report );
 			 } );
-	connect( m_clientWidget, &ClassroomClientWidget::quitAuthorized, this, [this]() {
-		if( m_worker ) { m_worker->sendFeatureMessageReply( Classroom::message( Command::RequestQuit ) ); }
-	} );
-	connect( m_clientWidget, &ClassroomClientWidget::scoreRequested, this, [this]() {
+	connect( m_clientWidget, &ClassroomClientWidget::quitAuthorized, this, [this]( const QString& proof ) {
 		if( m_worker == nullptr ) { return; }
+		auto request = Classroom::message( Command::RequestQuit );
+		request.addArgument( Argument::ExitProof, proof );
+		m_worker->sendFeatureMessageReply( request );
+	} );
+	connect( m_clientWidget, &ClassroomClientWidget::scoreRequested, this, [this]( bool showDetails ) {
+		if( m_worker == nullptr || m_seat.isEmpty() ) { return; }
 		auto query = Classroom::message( Command::QueryScore );
 		query.addArgument( Argument::ClassName, m_className )
 			 .addArgument( Argument::Seat, m_seat )
 			 .addArgument( Argument::Student, m_student )
 			 .addArgument( Argument::Host, m_hostName )
-			 .addArgument( Argument::Ip, m_ipAddress );
+			 .addArgument( Argument::Ip, m_ipAddress )
+			 .addArgument( Argument::Enabled, showDetails );
 		m_worker->sendFeatureMessageReply( query );
 	} );
 	connect( m_clientWidget, &ClassroomClientWidget::shopRequested, this, [this]() {
@@ -1591,7 +1900,10 @@ void ClassroomPlugin::ensureClientUi( IkebackWorkerInterface& worker )
 										  { QStringLiteral("prompt"), prompt },
 										  { QStringLiteral("history"), items } } ).toJson( QJsonDocument::Compact ) ) )
 						.addArgument( Argument::Ip, m_ipAddress )
-						.addArgument( Argument::Host, m_hostName );
+						.addArgument( Argument::Host, m_hostName )
+						.addArgument( Argument::ClassName, m_className )
+						.addArgument( Argument::Seat, m_seat )
+						.addArgument( Argument::Student, m_student );
 				 m_worker->sendFeatureMessageReply( request );
 			 } );
 	connect( m_clientWidget, &ClassroomClientWidget::checkInSubmitted, this, [this]( const QString& name ) {
@@ -1645,10 +1957,16 @@ static QJsonObject withLocalStudentProtection( QJsonObject settingsObject )
 #ifdef Q_OS_WIN
 	QSettings user( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
 					QSettings::Registry64Format );
-	if( user.contains( QStringLiteral("ExitProtection") ) )
+	QSettings machineClassroom( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
+								QSettings::Registry64Format );
+	if( machineClassroom.contains( QStringLiteral("ExitProtection") ) )
 	{
 		settingsObject.insert( Classroom::SettingKey::exitProtection(),
-							   user.value( QStringLiteral("ExitProtection") ).toBool() );
+							   machineClassroom.value( QStringLiteral("ExitProtection") ).toBool() );
+	}
+	else
+	{
+		settingsObject.insert( Classroom::SettingKey::exitProtection(), false );
 	}
 	if( user.contains( QStringLiteral("ExitAdminUsername") ) )
 	{
@@ -1685,13 +2003,16 @@ static void persistAdminKeyHash( const QJsonObject& settingsObject )
 	if( ClassroomSecrets::adminKeyHashConfigured( hash ) )
 	{
 		machine.setValue( QStringLiteral("AdminKeyHash"), hash );
+		machine.sync();
+		if( machine.status() != QSettings::NoError )
+		{
+			qWarning( "ikeback: could not persist administrator key hash; keeping uninstall protection fail-closed" );
+		}
 	}
 	else
 	{
-		machine.remove( QStringLiteral("AdminKeyHash") );
-		machine.setValue( QStringLiteral("UninstallProtection"), 0 );
+		qWarning( "ikeback: no valid administrator key hash in settings; keeping existing uninstall protection" );
 	}
-	machine.sync();
 #else
 	Q_UNUSED(settingsObject)
 #endif
@@ -1704,7 +2025,7 @@ static void persistWorkerProtection( const QJsonObject& settingsObject )
 	QSettings user( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
 					QSettings::Registry64Format );
 	user.setValue( QStringLiteral("ExitProtection"),
-				   settingsObject.value( Classroom::SettingKey::exitProtection() ).toBool( true ) );
+				   settingsObject.value( Classroom::SettingKey::exitProtection() ).toBool( false ) );
 	user.setValue( QStringLiteral("ExitAdminUsername" ),
 				   settingsObject.value( Classroom::SettingKey::exitAdminUsername() ).toString() );
 	user.sync();
@@ -1712,7 +2033,7 @@ static void persistWorkerProtection( const QJsonObject& settingsObject )
 	QSettings machine( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
 					   QSettings::Registry64Format );
 	machine.setValue( QStringLiteral("ExitProtection"),
-					  settingsObject.value( Classroom::SettingKey::exitProtection() ).toBool( true ) );
+					  settingsObject.value( Classroom::SettingKey::exitProtection() ).toBool( false ) );
 	machine.setValue( QStringLiteral("ExitAdminUsername" ),
 					  settingsObject.value( Classroom::SettingKey::exitAdminUsername() ).toString() );
 	machine.sync();
@@ -1729,6 +2050,24 @@ void ClassroomPlugin::applyWorkerSettings( const QJsonObject& settingsObject )
 	persistWorkerProtection( settingsObject );
 	if( m_clientWidget ) { m_clientWidget->setSettings( settingsObject ); }
 	if( m_monitor ) { m_monitor->setSettings( settingsObject ); }
+}
+
+
+void ClassroomPlugin::requestCurrentSettings()
+{
+	if( m_worker == nullptr ) { return; }
+	auto request = Classroom::message( Command::SettingsRequest );
+	request.addArgument( Argument::Ip, m_ipAddress );
+	m_worker->sendFeatureMessageReply( request );
+}
+
+
+void ClassroomPlugin::acknowledgeSettings( int revision )
+{
+	if( m_worker == nullptr || revision < 0 ) { return; }
+	auto ack = Classroom::message( Command::SettingsAck );
+	ack.addArgument( Argument::Revision, revision ).addArgument( Argument::Ip, m_ipAddress );
+	m_worker->sendFeatureMessageReply( ack );
 }
 
 
@@ -1882,10 +2221,11 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		resumePackageDeployment();
 		auto protectionReply = Classroom::message( Command::ProtectionStateReport );
 		protectionReply.addArgument( Argument::Enabled,
-			m_workerSettings.value( SettingKey::exitProtection() ).toBool( true ) )
+			m_workerSettings.value( SettingKey::exitProtection() ).toBool( false ) )
 			.addArgument( Argument::Ip, m_ipAddress ).addArgument( Argument::Host, m_hostName );
 		if( m_worker ) { m_worker->sendFeatureMessageReply( protectionReply ); }
 		reportEvent( EventType::connection(), QStringLiteral("classroom client connected"), {} );
+		requestCurrentSettings();
 		break;
 	}
 
@@ -1893,24 +2233,46 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		// Combined console-open state. Keeping it to one message avoids
 		// repeatedly restarting the unmanaged session worker.
 		applyWorkerSettings( settingsFromJson() );
+		m_className = message.argument( Argument::ClassName ).toString().trimmed();
+		m_identityEpoch = message.argument( Argument::IdentityEpoch ).toString();
 		m_clientWidget->setRoster(
-			QJsonDocument::fromJson( message.argument( Argument::RosterJson ).toString().toUtf8() ).object() );
-		if( m_className.isEmpty() ) { m_className = m_clientWidget->className(); }
+			QJsonDocument::fromJson( message.argument( Argument::RosterJson ).toString().toUtf8() ).object(),
+			m_className, m_identityEpoch );
 		m_keyConfigured = message.argument( Argument::KeyConfigured ).toBool();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
 		m_clientWidget->setKeyConfigured( m_keyConfigured );
 		m_clientWidget->reactivate();
 		updateTrayTooltip();
+		if( message.argument( Argument::Revision ).isValid() )
+		{
+			acknowledgeSettings( message.argument( Argument::Revision ).toInt() );
+		}
+		else
+		{
+			requestCurrentSettings();
+		}
 		break;
 
 	case Command::SetSettings:
 		applyWorkerSettings( settingsFromJson() );
+		if( message.argument( Argument::Revision ).isValid() )
+		{
+			acknowledgeSettings( message.argument( Argument::Revision ).toInt() );
+		}
+		else
+		{
+			requestCurrentSettings();
+		}
 		break;
 
 	case Command::SetRoster:
+		m_className = message.argument( Argument::ClassName ).toString().trimmed();
+		m_identityEpoch = message.argument( Argument::IdentityEpoch ).toString();
 		m_clientWidget->setRoster(
-			QJsonDocument::fromJson( message.argument( Argument::RosterJson ).toString().toUtf8() ).object() );
-		if( m_className.isEmpty() ) { m_className = m_clientWidget->className(); }
+			QJsonDocument::fromJson( message.argument( Argument::RosterJson ).toString().toUtf8() ).object(),
+			m_className, m_identityEpoch );
+		m_sessionId = message.argument( Argument::SessionId ).toString();
+		updateTrayTooltip();
 		break;
 
 	case Command::SetSessionKey:
@@ -1921,7 +2283,21 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		break;
 
 	case Command::SetIdentity:
+	{
+		if( ClassroomClientWidget::validIdentity( message.argument( Argument::Seat ).toString(),
+				message.argument( Argument::Student ).toString() ) == false )
+		{
+			reportEvent( EventType::keyFailed(), QStringLiteral("rejected empty teacher identity"), {} );
+			break;
+		}
+		const auto identityEpoch = message.argument( Argument::IdentityEpoch ).toString();
+		if( identityEpoch.isEmpty() == false && identityEpoch != m_identityEpoch )
+		{
+			reportEvent( EventType::keyFailed(), QStringLiteral("rejected stale class identity"), {} );
+			break;
+		}
 		m_className = message.argument( Argument::ClassName ).toString();
+		m_identityEpoch = identityEpoch.isEmpty() ? m_identityEpoch : identityEpoch;
 		m_seat = message.argument( Argument::Seat ).toString();
 		m_student = message.argument( Argument::Student ).toString();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
@@ -1929,8 +2305,15 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		m_clientWidget->setLocked( true );
 		reportEvent( EventType::assign(), QStringLiteral("signed in by teacher"), {} );
 		break;
+	}
 
 	case Command::SwitchStudent:
+		if( ClassroomClientWidget::validIdentity( message.argument( Argument::NewSeat ).toString(),
+				message.argument( Argument::NewStudent ).toString() ) == false )
+		{
+			reportEvent( EventType::keyFailed(), QStringLiteral("rejected empty switched identity"), {} );
+			break;
+		}
 		m_seat = message.argument( Argument::NewSeat ).toString();
 		m_student = message.argument( Argument::NewStudent ).toString();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
@@ -1973,13 +2356,32 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		break;
 
 	case Command::ScoreReply:
-		m_clientWidget->setScoreHtml( message.argument( Argument::RichText ).toString() );
+	{
+		const auto replyStudent = message.argument( Argument::Student ).toString();
+		if( m_seat.isEmpty() ||
+			message.argument( Argument::ClassName ).toString() != m_className ||
+			message.argument( Argument::Seat ).toString() != m_seat ||
+			( replyStudent.isEmpty() == false && replyStudent != m_student ) )
+		{
+			break;
+		}
+		const auto summary = QJsonDocument::fromJson(
+			message.argument( Argument::ScoreJson ).toByteArray() ).object();
+		m_clientWidget->setScoreReply(
+			summary,
+			message.argument( Argument::RichText ).toString(),
+			message.argument( Argument::Enabled ).toBool() );
 		break;
+	}
 
 	case Command::AiReply:
-		m_clientWidget->deliverAiReply( message.argument( Argument::AiSuccess ).toBool(),
-										message.argument( Argument::AiAnswer ).toString() );
+	{
+		const auto success = message.argument( Argument::AiSuccess ).toBool();
+		const auto phase = message.argument( Argument::AiPhase ).toString();
+		m_clientWidget->deliverAiReply( success, message.argument( Argument::AiAnswer ).toString(),
+			phase.isEmpty() ? ( success ? AiPhase::done() : AiPhase::failed() ) : phase );
 		break;
+	}
 
 	// --------------------------------------------------- 5.3.0 shop & auction
 	case Command::ShopState:
@@ -2031,34 +2433,43 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 
 	case Command::SetUninstallProtection:
 	{
-		// The floating card runs in the interactive user's session. HKLM writes
-		// therefore only succeed when that account has administrative rights;
-		// the result is read back and reported instead of silently succeeding.
 		const bool protect = message.argument( Argument::Enabled ).toBool();
 		bool confirmed = false;
+		bool actual = protect;
+		auto reason = QString{};
 #ifdef Q_OS_WIN
 		QSettings settings( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
 							QSettings::Registry64Format );
+		actual = settings.value( QStringLiteral("UninstallProtection") ).toBool();
 		const auto canProtect = protect == false ||
-				ClassroomSecrets::adminKeyHashConfigured( settings.value( QStringLiteral("AdminKeyHash") ).toString() );
-		settings.setValue( QStringLiteral("UninstallProtection"), protect && canProtect ? 1 : 0 );
-		settings.sync();
-		const auto status = settings.status();
-		const auto readBack = settings.value( QStringLiteral("UninstallProtection"), -1 ).toInt();
-		confirmed = canProtect && status == QSettings::NoError && readBack == ( protect ? 1 : 0 );
-		if( confirmed == false )
+			ClassroomSecrets::adminKeyHashConfigured( settings.value( QStringLiteral("AdminKeyHash") ).toString() );
+		if( canProtect )
 		{
-			qWarning( "ikeback: SetUninstallProtection failed (status=%d, readback=%d, lastError=%s)",
-					  static_cast<int>( status ), readBack, qPrintable( ClassroomSystem::lastError() ) );
+			settings.setValue( QStringLiteral("UninstallProtection"), protect );
+			settings.sync();
+			actual = settings.value( QStringLiteral("UninstallProtection") ).toBool();
+			confirmed = settings.status() == QSettings::NoError && actual == protect;
+			if( confirmed == false ) { reason = QStringLiteral("HKLM write/readback failed"); }
 		}
+		else
+		{
+			reason = QStringLiteral("A valid configured administrator key is required");
+		}
+#else
+		reason = QStringLiteral("Uninstall protection is only available on Windows");
 #endif
 		reportEvent( EventType::protection(),
-					 confirmed ? ( protect ? QStringLiteral("uninstall protection enabled by teacher")
-										   : QStringLiteral("uninstall protection cleared by teacher") )
-							   : QStringLiteral("uninstall protection FAILED: HKLM write not confirmed"), {} );
+			confirmed ? ( protect ? QStringLiteral("uninstall protection enabled by teacher")
+								  : QStringLiteral("uninstall protection cleared by teacher") )
+					  : QStringLiteral("uninstall protection FAILED: %1").arg( reason ), {} );
 		auto reply = Classroom::message( Command::ProtectionStateReport );
-		reply.addArgument( Argument::Enabled, protect )
-			 .addArgument( Argument::Result, confirmed ? QStringLiteral("ok") : QStringLiteral("failed") );
+		reply.addArgument( Argument::Mode, QStringLiteral("uninstall") )
+			 .addArgument( Argument::OperationId, message.argument( Argument::OperationId ).toString() )
+			 .addArgument( Argument::Enabled, actual )
+			 .addArgument( Argument::Result, confirmed ? QStringLiteral("ok") : QStringLiteral("failed") )
+			 .addArgument( Argument::Reason, reason )
+			 .addArgument( Argument::Ip, m_ipAddress )
+			 .addArgument( Argument::Host, m_hostName );
 		if( m_worker ) { m_worker->sendFeatureMessageReply( reply ); }
 		break;
 	}
@@ -2474,17 +2885,35 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 	// ---------------------------------------------------------- 5.2.0 quick tools
 	case Command::SetExitProtection:
 	{
-		// "Protection" is CLIENT protection (the student cannot quit the worker).
-		// It is deliberately independent from UWF / uninstall protection.
 		const auto enabled = message.argument( Argument::Enabled ).toBool();
 		auto object = m_workerSettings;
 		object.insert( SettingKey::exitProtection(), enabled );
 		applyWorkerSettings( object );
+		bool confirmed = true;
+		QString reason;
+#ifdef Q_OS_WIN
+		QSettings user( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
+						QSettings::Registry64Format );
+		user.sync();
+		confirmed = user.status() == QSettings::NoError &&
+			user.value( QStringLiteral("ExitProtection") ).toBool() == enabled;
+		if( confirmed == false ) { reason = QStringLiteral("HKCU ExitProtection write/readback failed"); }
+#else
+		confirmed = false;
+		reason = QStringLiteral("Client protection is only available on Windows");
+#endif
 		reportEvent( EventType::protection(),
-					 enabled ? QStringLiteral("client protection enabled by teacher")
-							 : QStringLiteral("client protection disabled by teacher"), {} );
+			confirmed ? ( enabled ? QStringLiteral("client protection enabled by teacher")
+								  : QStringLiteral("client protection disabled by teacher") )
+					  : QStringLiteral("client protection FAILED: %1").arg( reason ), {} );
 		auto reply = Classroom::message( Command::ProtectionStateReport );
-		reply.addArgument( Argument::Enabled, enabled );
+		reply.addArgument( Argument::Mode, QStringLiteral("exit") )
+			 .addArgument( Argument::OperationId, message.argument( Argument::OperationId ).toString() )
+			 .addArgument( Argument::Enabled, enabled )
+			 .addArgument( Argument::Result, confirmed ? QStringLiteral("ok") : QStringLiteral("failed") )
+			 .addArgument( Argument::Reason, reason )
+			 .addArgument( Argument::Ip, m_ipAddress )
+			 .addArgument( Argument::Host, m_hostName );
 		if( m_worker ) { m_worker->sendFeatureMessageReply( reply ); }
 		break;
 	}

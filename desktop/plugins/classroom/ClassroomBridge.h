@@ -19,8 +19,10 @@
 #include <QStringList>
 
 #include "ClassroomScore.h"
+#include "ComputerControlInterface.h"
 
 #include <functional>
+#include <utility>
 
 class QJsonArray;
 class QTcpServer;
@@ -79,6 +81,10 @@ public:
 	const QHostAddress& bindAddress() const { return m_bindAddress; }
 	int port() const { return m_port; }
 	void syncNow();
+	void setTargetProvider( std::function<ComputerControlInterfaceList()> provider )
+	{
+		m_targetProvider = std::move( provider );
+	}
 
 	//! Pure helpers: exercised by ClassroomSelfTest without opening a socket.
 	static Request parseRequest( const QByteArray& buffer );
@@ -124,6 +130,7 @@ private:
 	ClassroomRoster& m_roster;
 	ClassroomLogStore& m_store;
 	IkebackMasterInterface& m_master;
+	std::function<ComputerControlInterfaceList()> m_targetProvider;
 	QJsonObject m_settings;
 	QString m_className;
 	QString m_teacherId;

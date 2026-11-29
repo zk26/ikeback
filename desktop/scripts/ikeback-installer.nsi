@@ -1,9 +1,9 @@
 ; ikeback - Windows installer (based on upstream Ikeback nsis/ikeback.nsi.in)
 ;
 ; Compile twice from the repository root (the release workflow supplies VERSION;
-; 5.2.1 is only the fallback defined below):
-;   makensis -DVERSION=5.2.1 -DROLE=teacher installer.nsi
-;   makensis -DVERSION=5.2.1 -DROLE=student installer.nsi
+; 5.3.6 is only the fallback defined below):
+;   makensis -DVERSION=5.3.6 -DROLE=teacher installer.nsi
+;   makensis -DVERSION=5.3.6 -DROLE=student installer.nsi
 ;
 ; ROLE=teacher : component page with "Service" (read-only, registers/starts the
 ;                ikebackService service) and "Master" (optional console).
@@ -24,7 +24,7 @@ Unicode true
 !include "nsDialogs.nsh"
 
 !ifndef VERSION
-  !define VERSION "5.3.1"
+  !define VERSION "5.3.6"
 !endif
 !ifndef ROLE
   !define ROLE "teacher"
@@ -97,34 +97,22 @@ Var Dialog
 !endif
 
 !if "${ROLE}" == "student"
-Function un.SynchronizeUninstallProtection
+Function un.ExitProtectionEnabled
   SetRegView 64
-  nsExec::ExecToStack '"$EXEDIR\ikeback-cli.exe" --admin-key-hash-configured'
-  Pop $0
-  Pop $1
-  ${If} $0 == "error"
-    MessageBox MB_OK|MB_ICONSTOP "无法验证学生端管理员密钥，已取消卸载以避免绕过保护。请修复安装后重试。"
-    Abort
-  ${ElseIf} $0 == 0
-    ReadRegDWORD $2 ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection"
-    ${If} $2 == 1
-      WriteRegDWORD ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection" 1
-    ${Else}
-      WriteRegDWORD ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection" 0
-    ${EndIf}
-  ${ElseIf} $0 == 1
-    DeleteRegValue ${REG_ROOT} "SOFTWARE\ikeback\Student" "AdminKeyHash"
-    WriteRegDWORD ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection" 0
+  ReadRegDWORD $0 ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection"
+  ReadRegDWORD $1 ${REG_ROOT} "SOFTWARE\ikeback\Classroom" "ExitProtection"
+  ${If} $0 == 1
+    Push 1
+  ${ElseIf} $1 == 1
+    Push 1
   ${Else}
-    MessageBox MB_OK|MB_ICONSTOP "无法验证学生端管理员密钥，已取消卸载以避免绕过保护。请修复安装后重试。"
-    Abort
+    Push 0
   ${EndIf}
 FunctionEnd
 
 Function un.ExitPasswordPagePre
-  Call un.SynchronizeUninstallProtection
-  SetRegView 64
-  ReadRegDWORD $0 ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection"
+  Call un.ExitProtectionEnabled
+  Pop $0
   ${If} $0 != 1
     Abort
   ${EndIf}
@@ -181,45 +169,56 @@ FunctionEnd
 
 ; ---------------------------------------------------------------------------
 ; Stop both the current and the upstream (ikeback) service + processes.
-; `service unregister` does NOT stop a service (it only deletes its SCM entry),
-; so this must happen before any File/Delete instruction.
+; `service unregister` only deletes the SCM entry; it does not stop the service
+; or the interactive Server/Worker children that keep runtime DLLs locked.
 ; ---------------------------------------------------------------------------
+Function StopOneService
+  Pop $0
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop "$0"'
+  Pop $R8
+  Pop $R9
+  Sleep 1500
+  StrCpy $8 0
+  service_delete_retry:
+    nsExec::ExecToStack '"$SYSDIR\sc.exe" delete "$0"'
+    Pop $R8
+    Pop $R9
+    StrCmp $R8 "0" service_deleted
+    StrCmp $R8 "1060" service_deleted
+    IntOp $8 $8 + 1
+    IntCmp $8 20 service_delete_failed service_delete_retry
+  service_delete_failed:
+    DetailPrint "Service removal failed: $0 (exit=$R8 output=$R9)"
+    MessageBox MB_OK|MB_ICONSTOP "无法停止并移除 Windows 服务 $0。$\r$\n$\r$\n请在控制面板中停止相关服务后重新安装；若仍失败，请重启电脑。"
+    Abort
+  service_deleted:
+FunctionEnd
+
 Function StopIkebackProcesses
-  ; "service not installed" / "process not found" are EXPECTED on a fresh
-  ; install. SetDetailsPrint alone does NOT suppress them: ExecToLog writes the
-  ; child's stdout/stderr straight into the details pane (that is what produced
-  ; the wall of "[SC] OpenService 失败 1060" / "没有找到进程" messages).
-  ; ExecToStack captures the output instead; both stack values are popped into
-  ; throw-away registers so the later service checks still see their own values.
-  ; One taskkill call with multiple /IM filters is enough for every binary.
+  ; Capturing output avoids a wall of expected "not found" errors on a fresh
+  ; install while retaining service failures in the details log.
   SetDetailsPrint none
-  ; Retired <=2.x service: must be stopped AND deleted, otherwise it keeps
-  ; launching a second VNC server that conflicts with ikebackService.
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ${OLD_A}${OLD_B}Service'
+  Push "${OLD_A}${OLD_B}Service"
+  Call StopOneService
+  Push "IkebackService"
+  Call StopOneService
+  Push "ikebackService"
+  Call StopOneService
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM ikeback-worker.exe /IM ikeback-server.exe /IM ikeback-service.exe /IM ikeback-master.exe /IM ikeback-configurator.exe /IM ikeback-cli.exe /IM ikeback-wcli.exe /IM ${OLD_A}${OLD_B}-worker.exe /IM ${OLD_A}${OLD_B}-server.exe /IM ${OLD_A}${OLD_B}-service.exe /IM ${OLD_A}${OLD_B}-master.exe /IM ${OLD_A}${OLD_B}-configurator.exe /IM ${OLD_A}${OLD_B}-cli.exe /IM ${OLD_A}${OLD_B}-wcli.exe'
   Pop $R8
   Pop $R9
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" delete ${OLD_A}${OLD_B}Service'
+  Sleep 1500
+  ; A second pass closes processes spawned while the first tree was exiting.
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM ikeback-worker.exe /IM ikeback-server.exe /IM ikeback-service.exe /IM ikeback-master.exe /IM ikeback-configurator.exe /IM ikeback-cli.exe /IM ikeback-wcli.exe /IM ${OLD_A}${OLD_B}-worker.exe /IM ${OLD_A}${OLD_B}-server.exe /IM ${OLD_A}${OLD_B}-service.exe /IM ${OLD_A}${OLD_B}-master.exe /IM ${OLD_A}${OLD_B}-configurator.exe /IM ${OLD_A}${OLD_B}-cli.exe /IM ${OLD_A}${OLD_B}-wcli.exe'
   Pop $R8
   Pop $R9
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ikebackService'
-  Pop $R8
-  Pop $R9
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop IkebackService'
-  Pop $R8
-  Pop $R9
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" delete IkebackService'
-  Pop $R8
-  Pop $R9
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM ikeback-worker.exe /IM ikeback-server.exe /IM ikeback-service.exe /IM ikeback-master.exe /IM ikeback-configurator.exe /IM ikeback-cli.exe /IM ikeback-wcli.exe /IM ikeback-worker.exe /IM ikeback-server.exe /IM ikeback-service.exe /IM ikeback-master.exe /IM ikeback-configurator.exe /IM ikeback-cli.exe /IM ikeback-wcli.exe /IM ${OLD_A}${OLD_B}-worker.exe /IM ${OLD_A}${OLD_B}-server.exe /IM ${OLD_A}${OLD_B}-service.exe /IM ${OLD_A}${OLD_B}-master.exe /IM ${OLD_A}${OLD_B}-configurator.exe /IM ${OLD_A}${OLD_B}-cli.exe /IM ${OLD_A}${OLD_B}-wcli.exe'
-  Pop $R8
-  Pop $R9
-  Sleep 1200
+  Sleep 500
   SetDetailsPrint both
 FunctionEnd
 
-; Delete both generations of executables and retry while a handle is still
-; open (up to 10s). If a file is genuinely locked, show an actionable message
-; instead of letting NSIS raise its raw "cannot open file to write" dialog.
+; Delete executables and runtime DLLs, retrying while a handle is still open
+; (up to 10 seconds). NSIS File extraction would otherwise report the raw
+; "cannot open file to write" error for a DLL held by a surviving Worker.
 Function RemoveLockedBinaries
   StrCpy $8 0
   ck_retry:
@@ -230,13 +229,13 @@ Function RemoveLockedBinaries
     Delete "$INSTDIR\ikeback-cli.exe"
     Delete "$INSTDIR\ikeback-wcli.exe"
     Delete "$INSTDIR\ikeback-master.exe"
-    Delete "$INSTDIR\ikeback-worker.exe"
-    Delete "$INSTDIR\ikeback-server.exe"
-    Delete "$INSTDIR\ikeback-service.exe"
-    Delete "$INSTDIR\ikeback-configurator.exe"
-    Delete "$INSTDIR\ikeback-cli.exe"
-    Delete "$INSTDIR\ikeback-wcli.exe"
-    Delete "$INSTDIR\ikeback-master.exe"
+    Delete "$INSTDIR\*.dll"
+    Delete "$INSTDIR\plugins\*.dll"
+    Delete "$INSTDIR\platforms\*.dll"
+    Delete "$INSTDIR\styles\*.dll"
+    Delete "$INSTDIR\tls\*.dll"
+    Delete "$INSTDIR\imageformats\*.dll"
+    Delete "$INSTDIR\crypto\*.dll"
     StrCpy $7 0
     IfFileExists "$INSTDIR\ikeback-worker.exe" 0 +2
       StrCpy $7 1
@@ -244,34 +243,50 @@ Function RemoveLockedBinaries
       StrCpy $7 1
     IfFileExists "$INSTDIR\ikeback-service.exe" 0 +2
       StrCpy $7 1
-    IfFileExists "$INSTDIR\ikeback-master.exe" 0 +2
+    IfFileExists "$INSTDIR\ikeback-configurator.exe" 0 +2
       StrCpy $7 1
-    IfFileExists "$INSTDIR\ikeback-worker.exe" 0 +2
+    IfFileExists "$INSTDIR\ikeback-cli.exe" 0 +2
       StrCpy $7 1
-    IfFileExists "$INSTDIR\ikeback-server.exe" 0 +2
-      StrCpy $7 1
-    IfFileExists "$INSTDIR\ikeback-service.exe" 0 +2
+    IfFileExists "$INSTDIR\ikeback-wcli.exe" 0 +2
       StrCpy $7 1
     IfFileExists "$INSTDIR\ikeback-master.exe" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\plugins\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\platforms\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\styles\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\tls\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\imageformats\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\crypto\*.dll" 0 +2
       StrCpy $7 1
     IntCmp $7 0 ck_done
     IntOp $8 $8 + 1
+    Sleep 500
     IntCmp $8 20 ck_giveup ck_retry ck_giveup
   ck_giveup:
-    MessageBox MB_OK|MB_ICONSTOP "仍有 ikeback 进程占用安装目录，无法继续。$\r$\n$\r$\n请退出已登录的学生端（或重启电脑后重新安装），然后再次运行本安装程序。"
+    MessageBox MB_OK|MB_ICONSTOP "仍有 ikeback 进程占用安装目录中的程序或 DLL，无法继续。$\r$\n$\r$\n请关闭已登录的学生端（或重启电脑后重新安装），然后再次运行本安装程序。"
     Abort
   ck_done:
 FunctionEnd
 
 ; Replace inherited standard-user write access before any package is deployed.
-; Every ACL operation is checked: treating a partial failure as success would
-; silently leave the cross-user executable-replacement vulnerability in place.
+; The ownership, reset and restrictive ACL steps are mandatory: treating a
+; partial failure as success would silently leave the cross-user
+; executable-replacement vulnerability in place.
+!if "${ROLE}" == "student"
 Function SecurePortableAppsDirectory
   CreateDirectory "C:\IkebackApps"
   nsExec::ExecToStack '"$SYSDIR\takeown.exe" /A /F "C:\IkebackApps" /R /D Y'
   Pop $0
   Pop $1
   ${If} $0 != 0
+    DetailPrint "takeown ACL warning: $1"
     MessageBox MB_OK|MB_ICONSTOP "无法取得 C:\IkebackApps 的所有权，安装已取消。"
     Abort
   ${EndIf}
@@ -279,6 +294,7 @@ Function SecurePortableAppsDirectory
   Pop $0
   Pop $1
   ${If} $0 != 0
+    DetailPrint "icacls reset ACL warning: $1"
     MessageBox MB_OK|MB_ICONSTOP "无法重置 C:\IkebackApps 的安全 ACL，安装已取消。"
     Abort
   ${EndIf}
@@ -286,27 +302,39 @@ Function SecurePortableAppsDirectory
   Pop $0
   Pop $1
   ${If} $0 != 0
+    DetailPrint "icacls restrictive ACL warning: $1"
     MessageBox MB_OK|MB_ICONSTOP "无法限制 C:\IkebackApps 的读取/执行权限，安装已取消。"
     Abort
   ${EndIf}
   ; Add-subdirectory is intentionally not inherited. Deployments create their own
   ; staging directory in the interactive session and secure it to that account.
   ; No standard user receives Delete or Delete-child on executable directories.
-  nsExec::ExecToStack '"$SYSDIR\icacls.exe" "C:\IkebackApps" /grant:r "*S-1-5-32-545:AD"'
+  ; Use /grant (not /grant:r) so the Users RX grant above remains intact. The
+  ; advanced add-subdirectory right must be parenthesized as (AD). This final
+  ; availability-only grant can be rejected by hardened hosts even though
+  ; the restrictive ACL is already secure, so warn and continue instead of
+  ; leaving an otherwise valid installation without an uninstaller.
+  nsExec::ExecToStack '"$SYSDIR\icacls.exe" "C:\IkebackApps" /grant "*S-1-5-32-545:(AD)"'
   Pop $0
   Pop $1
   ${If} $0 != 0
-    MessageBox MB_OK|MB_ICONSTOP "无法配置受限部署权限，安装已取消。"
-    Abort
+    DetailPrint "icacls add-subdirectory grant warning: $1"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "已成功限制 C:\IkebackApps 的读取/执行权限，但无法为学生机添加受限部署目录权限。$\r$\n$\r$\n安装将继续；普通用户仍不能修改或删除已部署程序。"
   ${EndIf}
   ; Reboot verification metadata lives in the deploying user's private AppData
   ; directory, so other standard users cannot forge verification results.
 FunctionEnd
+!endif
 
 ; ---------------------------------------------------------------- Service (RO)
 Section "ikeback Service (required)" SEC_SERVICE
   SectionIn RO
   ${INSTALL_TYPE}
+!if "${ROLE}" == "student"
+  ; Secure the deployment root before stopping services or replacing binaries so
+  ; an ACL failure cannot leave an upgrade without a working uninstaller.
+  Call SecurePortableAppsDirectory
+!endif
   SetOverwrite on
   SetOutPath "$INSTDIR"
 
@@ -558,10 +586,12 @@ Section -Post
   Pop $2
   Pop $3
   ${If} $2 != 0
-    ; Without a verifiable configured key, cooperative uninstall must not
-    ; permanently lock the machine out. The teacher may enable it again later.
-    DeleteRegValue ${REG_ROOT} "SOFTWARE\ikeback\Student" "AdminKeyHash"
-    WriteRegDWORD ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection" 0
+    ReadRegDWORD $1 ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection"
+    ${If} $1 == 1
+      DetailPrint "管理员密钥当前无法验证，保留卸载保护；请让教师重新下发密钥或解除保护。"
+    ${Else}
+      WriteRegDWORD ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection" 0
+    ${EndIf}
   ${Else}
     ReadRegDWORD $1 ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection"
     ${If} $1 == 1
@@ -574,7 +604,6 @@ Section -Post
   ; interactive session and protects them to that account before activation.
   ; State metadata is writable separately; deployed executables are not.
   ; Administrators/SYSTEM retain full control for installer/service operations.
-  Call SecurePortableAppsDirectory
 !endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
@@ -593,9 +622,9 @@ SectionEnd
 ; ------------------------------------------------------------------- Uninstall
 Function un.onInit
 !if "${ROLE}" == "student"
-  Call un.SynchronizeUninstallProtection
   SetRegView 64
-  ReadRegDWORD $0 ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection"
+  Call un.ExitProtectionEnabled
+  Pop $0
   ${If} $0 == 1
     IfSilent 0 +2
       Quit
@@ -603,14 +632,110 @@ Function un.onInit
 !endif
 FunctionEnd
 
+Function un.StopOneService
+  Pop $0
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop "$0"'
+  Pop $R8
+  Pop $R9
+  Sleep 1500
+  StrCpy $8 0
+  un_service_delete_retry:
+    nsExec::ExecToStack '"$SYSDIR\sc.exe" delete "$0"'
+    Pop $R8
+    Pop $R9
+    StrCmp $R8 "0" un_service_deleted
+    StrCmp $R8 "1060" un_service_deleted
+    IntOp $8 $8 + 1
+    IntCmp $8 20 un_service_delete_failed un_service_delete_retry
+  un_service_delete_failed:
+    DetailPrint "Service removal failed: $0 (exit=$R8 output=$R9)"
+    MessageBox MB_OK|MB_ICONSTOP "无法停止并移除 Windows 服务 $0，卸载已取消。$\r$\n$\r$\n请先在控制面板中停止相关服务；若仍失败，请重启电脑后重试。"
+    Abort
+  un_service_deleted:
+FunctionEnd
+
+Function un.StopIkebackProcesses
+  SetDetailsPrint none
+  Push "${OLD_A}${OLD_B}Service"
+  Call un.StopOneService
+  Push "IkebackService"
+  Call un.StopOneService
+  Push "ikebackService"
+  Call un.StopOneService
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM ikeback-worker.exe /IM ikeback-server.exe /IM ikeback-service.exe /IM ikeback-master.exe /IM ikeback-configurator.exe /IM ikeback-cli.exe /IM ikeback-wcli.exe /IM ${OLD_A}${OLD_B}-worker.exe /IM ${OLD_A}${OLD_B}-server.exe /IM ${OLD_A}${OLD_B}-service.exe /IM ${OLD_A}${OLD_B}-master.exe /IM ${OLD_A}${OLD_B}-configurator.exe /IM ${OLD_A}${OLD_B}-cli.exe /IM ${OLD_A}${OLD_B}-wcli.exe'
+  Pop $R8
+  Pop $R9
+  Sleep 1500
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM ikeback-worker.exe /IM ikeback-server.exe /IM ikeback-service.exe /IM ikeback-master.exe /IM ikeback-configurator.exe /IM ikeback-cli.exe /IM ikeback-wcli.exe /IM ${OLD_A}${OLD_B}-worker.exe /IM ${OLD_A}${OLD_B}-server.exe /IM ${OLD_A}${OLD_B}-service.exe /IM ${OLD_A}${OLD_B}-master.exe /IM ${OLD_A}${OLD_B}-configurator.exe /IM ${OLD_A}${OLD_B}-cli.exe /IM ${OLD_A}${OLD_B}-wcli.exe'
+  Pop $R8
+  Pop $R9
+  Sleep 500
+FunctionEnd
+
+Function un.RemoveLockedBinaries
+  StrCpy $8 0
+  un_ck_retry:
+    Delete "$INSTDIR\ikeback-worker.exe"
+    Delete "$INSTDIR\ikeback-server.exe"
+    Delete "$INSTDIR\ikeback-service.exe"
+    Delete "$INSTDIR\ikeback-configurator.exe"
+    Delete "$INSTDIR\ikeback-cli.exe"
+    Delete "$INSTDIR\ikeback-wcli.exe"
+    Delete "$INSTDIR\ikeback-master.exe"
+    Delete "$INSTDIR\*.dll"
+    Delete "$INSTDIR\plugins\*.dll"
+    Delete "$INSTDIR\platforms\*.dll"
+    Delete "$INSTDIR\styles\*.dll"
+    Delete "$INSTDIR\tls\*.dll"
+    Delete "$INSTDIR\imageformats\*.dll"
+    Delete "$INSTDIR\crypto\*.dll"
+    StrCpy $7 0
+    IfFileExists "$INSTDIR\ikeback-worker.exe" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\ikeback-server.exe" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\ikeback-service.exe" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\ikeback-configurator.exe" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\ikeback-cli.exe" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\ikeback-wcli.exe" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\ikeback-master.exe" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\plugins\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\platforms\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\styles\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\tls\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\imageformats\*.dll" 0 +2
+      StrCpy $7 1
+    IfFileExists "$INSTDIR\crypto\*.dll" 0 +2
+      StrCpy $7 1
+    IntCmp $7 0 un_ck_done
+    IntOp $8 $8 + 1
+    Sleep 500
+    IntCmp $8 20 un_ck_giveup un_ck_retry un_ck_giveup
+  un_ck_giveup:
+    MessageBox MB_OK|MB_ICONSTOP "仍有 ikeback 进程占用程序或 DLL，卸载未完成。$\r$\n$\r$\n请重启电脑后重新运行卸载程序。"
+    Abort
+  un_ck_done:
+FunctionEnd
+
 Section Uninstall
   ${INSTALL_TYPE}
   ; The password page verifies interactive uninstalls. Silent uninstalls have
   ; no place to ask for the password, so they must fail closed while protected.
 !if "${ROLE}" == "student"
-  Call un.SynchronizeUninstallProtection
   SetRegView 64
-  ReadRegDWORD $0 ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection"
+  Call un.ExitProtectionEnabled
+  Pop $0
   ${If} $0 == 1
     IfSilent +2 0
       MessageBox MB_OK|MB_ICONSTOP "受保护的学生端不能静默卸载，请运行卸载器并输入管理员密码。"
@@ -653,36 +778,10 @@ Section Uninstall
       Pop $R9
   ck_un_done_wcli:
 
-  ; NSIS does NOT allow an uninstall section to Call a plain function (it
-  ; requires an "un." prefixed function). Inline the same stop/cleanup logic
-  ; here so uninstalling an upstream build also releases locked executables.
-  ; ExecToStack keeps the expected "not installed / not found" noise out of the
-  ; details pane, on uninstall as well as on install.
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ikebackService'
-  Pop $R8
-  Pop $R9
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop IkebackService'
-  Pop $R8
-  Pop $R9
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM ikeback-worker.exe /IM ikeback-server.exe /IM ikeback-service.exe /IM ikeback-master.exe /IM ikeback-configurator.exe /IM ikeback-cli.exe /IM ikeback-wcli.exe /IM ikeback-worker.exe /IM ikeback-server.exe /IM ikeback-service.exe /IM ikeback-master.exe /IM ikeback-configurator.exe /IM ikeback-cli.exe /IM ikeback-wcli.exe /IM ${OLD_A}${OLD_B}-worker.exe /IM ${OLD_A}${OLD_B}-server.exe /IM ${OLD_A}${OLD_B}-service.exe /IM ${OLD_A}${OLD_B}-master.exe /IM ${OLD_A}${OLD_B}-configurator.exe /IM ${OLD_A}${OLD_B}-cli.exe /IM ${OLD_A}${OLD_B}-wcli.exe'
-  Pop $R8
-  Pop $R9
-  Sleep 1200
-  Delete "$INSTDIR\ikeback-worker.exe"
-  Delete "$INSTDIR\ikeback-server.exe"
-  Delete "$INSTDIR\ikeback-service.exe"
-  Delete "$INSTDIR\ikeback-configurator.exe"
-  Delete "$INSTDIR\ikeback-cli.exe"
-  Delete "$INSTDIR\ikeback-wcli.exe"
-  Delete "$INSTDIR\ikeback-master.exe"
-  Delete "$INSTDIR\ikeback-worker.exe"
-  Delete "$INSTDIR\ikeback-server.exe"
-  Delete "$INSTDIR\ikeback-service.exe"
-  Delete "$INSTDIR\ikeback-configurator.exe"
-  Delete "$INSTDIR\ikeback-cli.exe"
-  Delete "$INSTDIR\ikeback-wcli.exe"
-  Delete "$INSTDIR\ikeback-master.exe"
-  Sleep 1000
+  ; Confirm SCM removal and process exit instead of relying on the CLI's
+  ; asynchronous unregister, then release both executables and runtime DLLs.
+  Call un.StopIkebackProcesses
+  Call un.RemoveLockedBinaries
   SetDetailsPrint both
 
   Delete "$INSTDIR\*.exe"
@@ -699,11 +798,18 @@ Section Uninstall
   Delete "$INSTDIR\install.log"
   RmDir "$INSTDIR"
 
+!if "${ROLE}" == "teacher"
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME} Master.lnk"
+  Delete "$DESKTOP\${APP_NAME} Master.lnk"
   Delete "$SMPROGRAMS\ikeback\ikeback Master.lnk"
+  Delete "$DESKTOP\ikeback Master.lnk"
+!endif
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME} Configurator.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${ROLE_EN}.lnk"
+  RmDir "$SMPROGRAMS\${APP_NAME}"
   Delete "$SMPROGRAMS\ikeback\ikeback Configurator.lnk"
   Delete "$SMPROGRAMS\ikeback\Uninstall ${ROLE_EN}.lnk"
   RmDir "$SMPROGRAMS\ikeback"
-  Delete "$DESKTOP\ikeback Master.lnk"
   DeleteRegKey ${REG_ROOT} "${UNINST_KEY}"
   DeleteRegKey ${REG_ROOT} "SOFTWARE\ikeback\Student"
   DeleteRegKey ${REG_ROOT} "SOFTWARE\ikeback\Classroom"

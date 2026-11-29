@@ -177,7 +177,7 @@ public:
 								   const QString& newName );
 
 	//! In-memory identity/last-activity index so the UI does not reparse every log file on each refresh.
-	QMap<QString, QString> identityStates() const;
+	QMap<QString, QString> identityStates( const QString& className ) const;
 	QMap<QString, QDateTime> lastActivities() const;
 
 private:

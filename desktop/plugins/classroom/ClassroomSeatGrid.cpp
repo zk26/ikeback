@@ -158,7 +158,15 @@ void ClassroomSeatGrid::rebuild()
 	const auto* classItem = m_className.isEmpty() ? nullptr : m_roster.findClass( m_className );
 	if( classItem == nullptr )
 	{
-		m_summary->setText( tr( "No class selected." ) );
+		m_summary->setText( tr( "尚未选择班级。" ) );
+		m_table->setRowCount( 0 );
+		return;
+	}
+
+	if( classItem->students.isEmpty() )
+	{
+		m_summary->setText( tr( "“%1”尚未导入学生名册。请到“班级与签到”导入名单；屏幕广播等全班操作仍会发送到在线学生机。" )
+							.arg( m_className ) );
 		m_table->setRowCount( 0 );
 		return;
 	}
@@ -194,9 +202,9 @@ void ClassroomSeatGrid::rebuild()
 		card->setProperty( "seatCard", true );
 		card->setFixedWidth( m_thumbWidth + 16 );
 		card->setFocusPolicy( Qt::StrongFocus );
-		card->setToolTip( tr( "Drag onto another card, or focus a card and press Enter/Space, then choose the destination and press Enter/Space. Esc cancels." ) );
+		card->setToolTip( tr( "拖动到另一张卡片，或聚焦卡片后按 Enter/空格选择目标，再按 Enter/空格交换；Esc 取消。" ) );
 		card->setProperty( "ikebackSeat", student.seat );
-		card->setAccessibleName( tr( "Seat %1, %2" ).arg( student.seat, student.name ) );
+		card->setAccessibleName( tr( "座位 %1，%2" ).arg( student.seat, student.name ) );
 		card->setAccessibleDescription( card->toolTip() );
 		card->setAcceptDrops( true );
 		card->installEventFilter( this );
@@ -226,7 +234,7 @@ void ClassroomSeatGrid::rebuild()
 
 		auto* score = new QPushButton( tr( "积分" ), card );
 		score->setProperty( "secondary", true );
-		score->setToolTip( tr( "Add or deduct points (-5..+5)" ) );
+		score->setToolTip( tr( "加减积分（-5..+5）" ) );
 		layout->addWidget( score );
 
 		auto* editor = new QWidget( card );
@@ -237,16 +245,16 @@ void ClassroomSeatGrid::rebuild()
 		auto* delta = new QSpinBox( editor );
 		delta->setRange( -5, 5 );
 		delta->setValue( 1 );
-		delta->setSuffix( tr( " pts" ) );
+		delta->setSuffix( tr( " 分" ) );
 		deltaRow->addWidget( delta );
 		auto* confirm = new QPushButton( tr( "应用" ), editor );
-		auto* cancel = new QPushButton( tr( "Cancel" ), editor );
+		auto* cancel = new QPushButton( tr( "取消" ), editor );
 		cancel->setProperty( "secondary", true );
 		deltaRow->addWidget( confirm );
 		deltaRow->addWidget( cancel );
 		editorLayout->addLayout( deltaRow );
 		auto* reason = new QLineEdit( editor );
-		reason->setPlaceholderText( tr( "Reason (optional)" ) );
+		reason->setPlaceholderText( tr( "原因（可选）" ) );
 		editorLayout->addWidget( reason );
 		editor->hide();
 		layout->addWidget( editor );
@@ -263,7 +271,7 @@ void ClassroomSeatGrid::rebuild()
 		++index;
 	}
 
-	m_summary->setText( tr( "%1 students in %2. Drag cards or focus a card and press Enter/Space, then choose a destination and press Enter/Space; Esc cancels. Click a score for -5..+5." )
+	m_summary->setText( tr( "%2 共 %1 名学生。拖动卡片或聚焦后按 Enter/空格交换座位，Esc 取消；点击积分可加减 -5..+5 分。" )
 						.arg( classItem->students.size() ).arg( m_className ) );
 	rebuildList();
 	refresh();
@@ -368,7 +376,7 @@ void ClassroomSeatGrid::refresh()
 		{
 			card.frameKey = 0;
 			card.thumbnail->setPixmap( QPixmap() );
-			card.thumbnail->setText( tr( "offline" ) );
+			card.thumbnail->setText( tr( "离线" ) );
 		}
 
 		int total = 100;
@@ -383,8 +391,8 @@ void ClassroomSeatGrid::refresh()
 		card.state->setProperty( "online", onlineNow );
 		card.state->setText( QStringLiteral("%1 · %2").arg( state, protectionText( card.seat ) ) );
 		const auto uwf = m_uwfProvider ? m_uwfProvider( card.seat ) : QString{};
-		card.root->setToolTip( tr( "Drag this card onto another one to swap positions\n%1\nUWF: %2" )
-							   .arg( state, uwf.isEmpty() ? tr( "unknown" ) : uwf ) );
+		card.root->setToolTip( tr( "拖动这张卡片到另一张卡片可交换位置\n%1\nUWF：%2" )
+							   .arg( state, uwf.isEmpty() ? tr( "未知" ) : uwf ) );
 		if( onlineNow ) { ++online; }
 	}
 	if( m_keyboardSwapSeat.isEmpty() == false )
@@ -432,13 +440,13 @@ void ClassroomSeatGrid::commitScore( const QString& seat )
 	const auto delta = card.scoreDelta->value();
 	if( delta == 0 )
 	{
-		QMessageBox::information( this, windowTitle(), tr( "Choose a non-zero score change." ) );
+		QMessageBox::information( this, windowTitle(), tr( "请选择非零的积分变化。" ) );
 		return;
 	}
 	const auto reason = card.scoreReason->text().trimmed();
 	if( m_scoreSink( seat, delta, reason ) == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "Could not save the score change. Nothing was changed." ) );
+		QMessageBox::warning( this, windowTitle(), tr( "积分保存失败，未做任何更改。" ) );
 		return;
 	}
 	cancelScore( seat );

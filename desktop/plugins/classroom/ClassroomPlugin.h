@@ -17,6 +17,8 @@
 #include <QMap>
 #include <QObject>
 #include <QPointer>
+#include <QPair>
+#include <QQueue>
 #include <QString>
 #include <QVector>
 
@@ -31,6 +33,7 @@
 
 class QFile;
 class QFileSystemWatcher;
+template <typename T> class QFutureWatcher;
 class QProcess;
 class QSystemTrayIcon;
 class QTimer;
@@ -105,11 +108,16 @@ private:
 											   const ComputerControlInterfaceList& interfaces, bool show );
 	void registerContext( const MessageContext& context );
 	bool hasActiveContext() const;
+	void queueInternetBlock( const MessageContext& context, const FeatureMessage& message );
+	void startNextInternetBlock();
+	void finishInternetBlock();
 	void ensureClientUi( IkebackWorkerInterface& worker );
 	void ensureTrayIcon();
 	void updateTrayTooltip();
 	void reportEvent( const QString& type, const QString& detail, const QString& app );
 	void applyWorkerSettings( const QJsonObject& settingsObject );
+	void requestCurrentSettings();
+	void acknowledgeSettings( int revision );
 	QString localIpAddress() const;
 
 	//! Install role marker written by the installer ("student"/"teacher") or
@@ -152,6 +160,8 @@ private:
 	IkebackServerInterface* m_server = nullptr;
 	QVector<MessageContext> m_contexts;
 	QVector<FeatureMessage> m_pendingEvents;
+	QFutureWatcher<QPair<bool, QString>>* m_internetBlockWatcher = nullptr;
+	QQueue<QPair<MessageContext, FeatureMessage>> m_internetBlockQueue;
 	QTimer* m_watchdog = nullptr;
 	bool m_restartPending = false;
 	//! When the pending worker start was issued; guards against a start that never registers.
@@ -174,6 +184,7 @@ private:
 	QString m_hostName;
 	QString m_ipAddress;
 	QString m_className;
+	QString m_identityEpoch;
 	QString m_seat;
 	QString m_student;
 	QString m_sessionId;

@@ -183,14 +183,38 @@ bool DemoFeaturePlugin::startFeature( IkebackMasterInterface& master, const Feat
 {
 	if( feature == m_shareOwnScreenWindowFeature || feature == m_shareOwnScreenFullScreenFeature )
 	{
-		// start demo clients
-		controlFeature( feature == m_shareOwnScreenFullScreenFeature ? m_demoClientFullScreenFeature.uid()
-																	 : m_demoClientWindowFeature.uid(),
-						Operation::Start, {}, computerControlInterfaces );
+		auto demoControlInterfaces = computerControlInterfaces;
+		if( demoControlInterfaces.isEmpty() )
+		{
+			demoControlInterfaces = master.allComputerControlInterfaces();
+		}
 
-		// start demo server
+		for( auto it = demoControlInterfaces.begin(); it != demoControlInterfaces.end(); )
+		{
+			if( it->isNull() || ( *it )->state() != ComputerControlInterface::State::Connected )
+			{
+				it = demoControlInterfaces.erase( it );
+			}
+			else
+			{
+				++it;
+			}
+		}
+		demoControlInterfaces.removeLocalHostInterfaces();
+
+		if( demoControlInterfaces.isEmpty() )
+		{
+			QMessageBox::warning( master.mainWindow(), feature.name(),
+								  tr( "没有在线学生机，无法开始屏幕广播。" ) );
+			return true;
+		}
+
+		// Start capture first so a local demo client cannot capture its own fullscreen window.
 		controlFeature( m_demoServerFeature.uid(), Operation::Start, {},
 						{ master.localSessionControlInterface().weakPointer() } );
+		controlFeature( feature == m_shareOwnScreenFullScreenFeature ? m_demoClientFullScreenFeature.uid()
+															 : m_demoClientWindowFeature.uid(),
+						Operation::Start, {}, demoControlInterfaces );
 
 		return true;
 	}
@@ -434,7 +458,7 @@ bool DemoFeaturePlugin::handleFeatureMessage( IkebackWorkerInterface& worker, co
 				const auto isFullscreenDemo = message.featureUid() == m_demoClientFullScreenFeature.uid();
 				const auto viewport = message.argument( Argument::Viewport ).toRect();
 
-				vDebug() << "connecting with master" << demoServerHost;
+				vDebug() << "connecting demo client to" << demoServerHost << demoServerPort;
 				m_demoClient = new DemoClient( demoServerHost, demoServerPort, isFullscreenDemo, viewport );
 			}
 			return true;

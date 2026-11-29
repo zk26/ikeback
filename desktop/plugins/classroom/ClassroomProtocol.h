@@ -9,6 +9,7 @@
 #include <QAbstractSocket>
 #include <QHostAddress>
 #include <QString>
+#include <QStringList>
 #include <QUuid>
 
 #include "Feature.h"
@@ -21,7 +22,7 @@ namespace Classroom
 // directories, wire protocol) intentionally stay lowercase "ikeback".
 inline QString productName()
 {
-	return QStringLiteral("iKeback");
+	return QStringLiteral("ikee课堂");
 }
 
 inline QString productNameEn()
@@ -85,6 +86,30 @@ inline QString sanitizeUnicastIp( const QString& value )
 {
 	const auto address = unicastAddress( value );
 	return address.isNull() ? QString{} : address.toString();
+}
+
+inline QStringList internetBlockRanges( const QString& teacherIp )
+{
+	const auto address = unicastAddress( teacherIp );
+	if( address.isNull() ) { return {}; }
+	const auto teacher = address.toIPv4Address();
+	QStringList ranges;
+	if( teacher > 0 )
+	{
+		ranges.append( QStringLiteral("0.0.0.0-%1").arg( QHostAddress( teacher - 1 ).toString() ) );
+	}
+	if( teacher < 0xffffffffu )
+	{
+		ranges.append( QStringLiteral("%1-255.255.255.255").arg( QHostAddress( teacher + 1 ).toString() ) );
+	}
+	return ranges;
+}
+
+// netsh rejects the CIDR form "::/0" on supported Windows builds. The full
+// endpoint range is accepted and blocks every IPv6 destination as intended.
+inline QString internetBlockRangeV6()
+{
+	return QStringLiteral("::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff");
 }
 
 inline Feature::Uid pluginUid()
@@ -268,7 +293,17 @@ enum class Command
 	DeployPackageBegin,
 	DeployPackageChunk,
 	DeployPackageCommit,
-	DeployPackageResult
+	DeployPackageResult,
+
+	// SYSTEM server -> teacher: actual Windows Firewall result. Enabled carries
+	// the requested state, Result is "ok"/"failed", Reason carries diagnostics,
+	// and OperationId correlates the reply with the teacher's pending request.
+	InternetBlockResult,
+
+	// Settings revision sync (append only). Students request the current
+	// teacher-filtered snapshot on connect and acknowledge applied revisions.
+	SettingsRequest,
+	SettingsAck
 };
 
 enum class Argument
@@ -370,7 +405,16 @@ enum class Argument
 	DeployPhase,
 
 	// Stable identifier for retried shop mutations (append only).
-	OperationId
+	OperationId,
+
+	// AI reply lifecycle: queued / running / done / failed (append only).
+	AiPhase,
+
+	// Selected-class generation. A change invalidates every previous identity.
+	IdentityEpoch,
+
+	// Cooperative worker exit proof, verified by the SYSTEM-side server.
+	ExitProof
 };
 
 inline FeatureMessage message( Command command )
@@ -426,6 +470,19 @@ inline QString redeem()  { return QStringLiteral("redeem"); }
 inline QString bid()     { return QStringLiteral("bid"); }
 inline QString ok()      { return QStringLiteral("ok"); }
 inline QString failed()  { return QStringLiteral("failed"); }
+}
+
+namespace AiPhase
+{
+inline QString queued()  { return QStringLiteral("queued"); }
+inline QString running() { return QStringLiteral("running"); }
+inline QString done()    { return QStringLiteral("done"); }
+inline QString failed()  { return QStringLiteral("failed"); }
+
+inline bool isTerminal( const QString& phase )
+{
+	return phase == done() || phase == failed();
+}
 }
 
 namespace SettingKey

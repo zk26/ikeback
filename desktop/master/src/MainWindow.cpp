@@ -693,7 +693,7 @@ void MainWindow::addFeaturesToToolBar()
 	if( secondary.isEmpty() == false )
 	{
 		auto* more = new ToolButton( QIcon( QStringLiteral(":/core/icon22.png") ),
-									 tr( "More" ), {}, tr( "More classroom actions" ) );
+									 tr( "更多" ), {}, tr( "更多课堂操作" ) );
 		more->setObjectName( QStringLiteral("ikebackMoreActions") );
 		more->setPopupMode( QToolButton::InstantPopup );
 		auto* menu = new QMenu( more );

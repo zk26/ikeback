@@ -1048,20 +1048,27 @@ void ClassroomLogStore::indexEvent( const ClassroomEvent& event ) const
 	if( event.type == Classroom::EventType::login() || event.type == Classroom::EventType::assign() ||
 		event.type == Classroom::EventType::switchUser() )
 	{
-		m_identityStates[event.ip] = QStringLiteral("%1 (%2)").arg( event.student, event.seat );
+		m_identityStates[QStringLiteral("%1\n%2").arg( event.className, event.ip )] =
+			QStringLiteral("%1 (%2)").arg( event.student, event.seat );
 	}
 	else if( event.type == Classroom::EventType::logout() )
 	{
-		m_identityStates.remove( event.ip );
+		m_identityStates.remove( QStringLiteral("%1\n%2").arg( event.className, event.ip ) );
 	}
 }
 
 
-QMap<QString, QString> ClassroomLogStore::identityStates() const
+QMap<QString, QString> ClassroomLogStore::identityStates( const QString& className ) const
 {
 	QMutexLocker locker( &m_mutex );
 	ensureIndex();
-	return m_identityStates;
+	QMap<QString, QString> states;
+	const auto prefix = className.trimmed() + QLatin1Char('\n');
+	for( auto it = m_identityStates.constBegin(); it != m_identityStates.constEnd(); ++it )
+	{
+		if( it.key().startsWith( prefix ) ) { states.insert( it.key().mid( prefix.size() ), it.value() ); }
+	}
+	return states;
 }
 
 

@@ -596,9 +596,51 @@ void ClassroomShopPanel::startAuction( const QString& productId )
 	auto* incrementSpin = new QSpinBox( &dialog );
 	incrementSpin->setRange( 1, static_cast<int>( ClassroomShopBook::MaxIncrement ) );
 	incrementSpin->setValue( 1 );
+	auto* imageLabel = new QLabel( product && product->image.isEmpty() == false ?
+		tr( "已使用商品图片" ) : tr( "未选择图片" ), &dialog );
+	imageLabel->setAlignment( Qt::AlignCenter );
+	imageLabel->setMinimumSize( 120, 120 );
+	imageLabel->setProperty( "role", QStringLiteral("hint") );
+	QImage selectedImage;
+	if( product && product->image.isEmpty() == false )
+	{
+		selectedImage = QImage::fromData( product->image );
+		if( selectedImage.isNull() == false )
+		{
+			imageLabel->setPixmap( QPixmap::fromImage( selectedImage.scaled( 120, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation ) ) );
+		}
+	}
+	auto* pickButton = new QPushButton( tr( "选择图片…" ), &dialog );
+	auto* clearButton = new QPushButton( tr( "清除图片" ), &dialog );
+	connect( pickButton, &QPushButton::clicked, this, [&]() {
+		const auto fileName = QFileDialog::getOpenFileName( &dialog, tr( "选择拍品图片" ), {},
+			tr( "图片 (*.png *.jpg *.jpeg *.bmp *.gif);;所有文件 (*)" ) );
+		if( fileName.isEmpty() ) { return; }
+		QImageReader reader( fileName );
+		reader.setAutoTransform( true );
+		const auto image = reader.read();
+		if( image.isNull() )
+		{
+			QMessageBox::warning( &dialog, dialog.windowTitle(), reader.errorString() );
+			return;
+		}
+		selectedImage = image;
+		imageLabel->setPixmap( QPixmap::fromImage( image.scaled( 120, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation ) ) );
+	} );
+	connect( clearButton, &QPushButton::clicked, this, [&]() {
+		selectedImage = QImage{};
+		imageLabel->setText( tr( "未选择图片" ) );
+		imageLabel->setPixmap( QPixmap{} );
+	} );
 	form->addRow( tr( "拍品名称：" ), nameEdit );
 	form->addRow( tr( "起拍价（积分）：" ), startSpin );
 	form->addRow( tr( "每次至少加价：" ), incrementSpin );
+	form->addRow( tr( "拍品图片（可选）：" ), imageLabel );
+	auto* imageButtons = new QHBoxLayout;
+	imageButtons->addWidget( pickButton );
+	imageButtons->addWidget( clearButton );
+	imageButtons->addStretch( 1 );
+	form->addRow( {}, imageButtons );
 	auto* hint = new QLabel( tr( "学生可以出价，价高者得；结束时给最高出价者按成交价扣积分。" ), &dialog );
 	hint->setWordWrap( true );
 	form->addRow( hint );
@@ -608,7 +650,12 @@ void ClassroomShopPanel::startAuction( const QString& productId )
 	connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
 	if( dialog.exec() != QDialog::Accepted || nameEdit->text().trimmed().isEmpty() ) { return; }
 
-	const auto auctionId = m_book.startAuction( nameEdit->text(), startSpin->value(), incrementSpin->value() );
+	auto image = selectedImage.isNull() ? QByteArray{} : ClassroomShopBook::catalogImage( selectedImage );
+	if( selectedImage.isNull() == false && image.isEmpty() )
+	{
+		QMessageBox::warning( this, windowTitle(), tr( "图片无法压缩到目录大小限制内，已忽略图片。" ) );
+	}
+	const auto auctionId = m_book.startAuction( nameEdit->text(), startSpin->value(), incrementSpin->value(), image );
 	if( auctionId.isEmpty() )
 	{
 		QMessageBox::warning( this, windowTitle(),

@@ -17,6 +17,8 @@
 #include <QTextStream>
 
 #include "ClassroomBridge.h"
+#include "ClassroomAiClient.h"
+#include "ClassroomClient.h"
 #include "ClassroomConfiguration.h"
 #include "ClassroomData.h"
 #include "ClassroomProtocol.h"
@@ -51,6 +53,13 @@ int main( int argc, char** argv )
 	QGuiApplication app( argc, argv );
 	QTemporaryDir directory;
 	check( directory.isValid(), "temporary data directory" );
+
+	check( ClassroomClientWidget::validIdentity( QStringLiteral("1"), QStringLiteral("Zhang") ) &&
+		   ClassroomClientWidget::validIdentity( QStringLiteral(" 1 "), QStringLiteral(" Zhang ") ) &&
+		   ClassroomClientWidget::validIdentity( QStringLiteral(" \t"), QStringLiteral("Zhang") ) == false &&
+		   ClassroomClientWidget::validIdentity( QStringLiteral("1"), QString{} ) == false &&
+		   ClassroomClientWidget::validIdentity( QStringLiteral("1"), QStringLiteral("\r\n") ) == false,
+		   "student identity rejects empty and whitespace-only input" );
 
 	check( ClassroomScoreBook::xmlEscape( QStringLiteral("a<b>&\"") ) ==
 		   QStringLiteral("a&lt;b&gt;&amp;&quot;"), "xml escaping" );
@@ -125,6 +134,41 @@ int main( int argc, char** argv )
 		   ClassroomBridge::sanitizeTeacherIp( QStringLiteral("127.0.0.1") ).isEmpty() &&
 		   ClassroomBridge::sanitizeTeacherIp( QStringLiteral("192.168.1.2") ) == QStringLiteral("192.168.1.2"),
 		   "teacherIp whitelist rejects ranges and loopback" );
+	check( Classroom::internetBlockRanges( QStringLiteral("192.168.1.2") ) ==
+			   QStringList{ QStringLiteral("0.0.0.0-192.168.1.1"),
+							QStringLiteral("192.168.1.3-255.255.255.255") } &&
+		   Classroom::internetBlockRanges( QStringLiteral("10.0.0.1") ) ==
+			   QStringList{ QStringLiteral("0.0.0.0-10.0.0.0"),
+							QStringLiteral("10.0.0.2-255.255.255.255") } &&
+		   Classroom::internetBlockRanges( QStringLiteral("0.0.0.0") ).isEmpty() &&
+		   Classroom::internetBlockRanges( QStringLiteral("::1") ).isEmpty() &&
+		   Classroom::internetBlockRangeV6() == QStringLiteral("::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+		   "Internet block ranges cover IPv4 except the teacher and all IPv6 addresses" );
+	ClassroomLogStore identityStore( directory.path() );
+	ClassroomEvent classAIdentity;
+	classAIdentity.timestamp = QDateTime::currentDateTime();
+	classAIdentity.className = QStringLiteral("5.1班");
+	classAIdentity.seat = QStringLiteral("01");
+	classAIdentity.student = QStringLiteral("小可");
+	classAIdentity.ip = QStringLiteral("192.168.140.201");
+	classAIdentity.type = Classroom::EventType::login();
+	ClassroomEvent classBIdentity = classAIdentity;
+	classBIdentity.className = QStringLiteral("4.2班");
+	classBIdentity.student = QStringLiteral("小可1");
+	check( identityStore.append( classAIdentity ) && identityStore.append( classBIdentity ) &&
+		   identityStore.identityStates( QStringLiteral("5.1班") ).value( classAIdentity.ip ) ==
+			   QStringLiteral("小可 (01)") &&
+		   identityStore.identityStates( QStringLiteral("4.2班") ).value( classBIdentity.ip ) ==
+			   QStringLiteral("小可1 (01)"),
+		   "the same IP keeps independent identity state for each class" );
+	ClassroomEvent classALogout = classAIdentity;
+	classALogout.timestamp = classALogout.timestamp.addSecs( 1 );
+	classALogout.type = Classroom::EventType::logout();
+	check( identityStore.append( classALogout ) &&
+		   identityStore.identityStates( QStringLiteral("5.1班") ).isEmpty() &&
+		   identityStore.identityStates( QStringLiteral("4.2班") ).contains( classBIdentity.ip ),
+		   "class logout clears only the matching class identity" );
+
 	check( ClassroomBridge::validDelta( -5 ) && ClassroomBridge::validDelta( 5 ) &&
 		   ClassroomBridge::validDelta( 6 ) == false && ClassroomBridge::validDelta( 0 ) == false,
 		   "score delta is limited to -5..5" );
@@ -144,6 +188,46 @@ int main( int argc, char** argv )
 	const QString newer = book.ensureLesson( QDate( 2026, 11, 4 ), QStringLiteral("WPS") );
 	const QString older = book.ensureLesson( QDate( 2026, 11, 3 ), QStringLiteral("Drawing") );
 	check( newer.isEmpty() == false && older.isEmpty() == false && newer != older, "lesson ids" );
+
+	ClassroomScoreBook lifecycleBook( directory.path() );
+	lifecycleBook.load( QStringLiteral("Lesson lifecycle") );
+	const auto lifecycleDate = QDate( 2026, 11, 29 );
+	const QString firstLesson = lifecycleBook.ensureLesson( lifecycleDate, QStringLiteral("重复课次") );
+	check( firstLesson.isEmpty() == false &&
+		   lifecycleBook.ensureLesson( lifecycleDate, QStringLiteral("重复课次") ) == firstLesson,
+		   "an active lesson is reused for the same date and topic" );
+	check( lifecycleBook.finishLesson( firstLesson ), "an active lesson can be finished" );
+	const QString secondLesson = lifecycleBook.ensureLesson( lifecycleDate, QStringLiteral("重复课次") );
+	check( secondLesson.isEmpty() == false && secondLesson != firstLesson,
+		   "finished lessons on the same day receive distinct ids" );
+	check( lifecycleBook.activeLessons().size() == 1 && lifecycleBook.activeLessons().first().id == secondLesson,
+		   "finishLesson removes only the finished lesson from activeLessons" );
+	check( lifecycleBook.setActiveTools( secondLesson, { QStringLiteral("protection.on"),
+										QStringLiteral("protection.on"), QStringLiteral("silence.show") } ),
+		   "lesson active tools can be stored" );
+	ClassroomScoreBook reloadedLifecycleBook( directory.path() );
+	check( reloadedLifecycleBook.load( QStringLiteral("Lesson lifecycle") ) &&
+		   reloadedLifecycleBook.activeLessons().size() == 1 &&
+		   reloadedLifecycleBook.activeLessons().first().activeTools ==
+			   QStringList{ QStringLiteral("protection.on"), QStringLiteral("silence.show") },
+		   "lesson active tools survive a ledger reload" );
+
+	ClassroomScoreBook legacyBook( directory.path() );
+	legacyBook.load( QStringLiteral("Legacy lesson") );
+	QFile legacyFile( legacyBook.filePath( QStringLiteral("Legacy lesson") ) );
+	check( QDir().mkpath( QFileInfo( legacyFile.fileName() ).absolutePath() ) &&
+		   legacyFile.open( QIODevice::WriteOnly ), "create legacy lesson ledger" );
+	const QByteArray legacyJson = QByteArrayLiteral(
+		"{\"lessons\":[{\"id\":\"legacy\",\"date\":\"2026-01-01\",\"topic\":\"旧课次\"}],"
+		"\"entries\":[],\"attendance\":[]}" );
+	check( legacyFile.write( legacyJson ) == legacyJson.size(), "write legacy lesson ledger" );
+	legacyFile.close();
+	check( legacyBook.load( QStringLiteral("Legacy lesson") ) && legacyBook.lessons().size() == 1 &&
+		   legacyBook.lessons().first().startedAt.isValid() == false &&
+		   legacyBook.lessons().first().finishedAt.isValid() == false &&
+		   legacyBook.lessons().first().subject.isEmpty() && legacyBook.lessons().first().activeTools.isEmpty(),
+		   "legacy lessons load with empty lifecycle fields" );
+
 	ClassroomAttendance attendance;
 	attendance.lessonId = older;
 	attendance.className = QStringLiteral("Class A");
@@ -264,6 +348,17 @@ int main( int argc, char** argv )
 		   static_cast<int>( Classroom::Argument::ShortcutTarget ) == 70 &&
 		   static_cast<int>( Classroom::Argument::DeployPhase ) == 71,
 		   "folder deployment protocol values are append-only" );
+	check( static_cast<int>( Classroom::Command::InternetBlockResult ) == 63 &&
+		   static_cast<int>( Classroom::Command::SettingsRequest ) == 64 &&
+		   static_cast<int>( Classroom::Command::SettingsAck ) == 65 &&
+		   static_cast<int>( Classroom::Argument::OperationId ) == 72 &&
+		   static_cast<int>( Classroom::Argument::AiPhase ) == 73,
+		   "settings sync and AI phase protocol values are append-only" );
+	check( ClassroomAiClient::Settings{}.timeout == 300,
+		   "AI timeout defaults to five minutes" );
+	check( ClassroomAiClient::sanitizeHeaderValue( QStringLiteral("A\r\nB") ) == QStringLiteral("AB") &&
+		   ClassroomAiClient::sanitizeHeaderValue( QString( 200, QLatin1Char('x') ) ).size() == 128,
+		   "AI identity headers reject line breaks and bound length" );
 
 	// ------------------------------------------------------------- shop book
 	// Seat 1 enters this section with 98 points and seat 2 with the base 100.
@@ -323,8 +418,22 @@ int main( int argc, char** argv )
 		   contains( QStringLiteral("关闭") ), "closed shop rejects redeeming" );
 	shop.setOpen( true );
 
-	const auto auctionId = shop.startAuction( QStringLiteral("课外读物"), 10, 2 );
+	QImage auctionImage( 80, 60, QImage::Format_ARGB32 );
+	auctionImage.fill( Qt::darkGreen );
+	const auto auctionImageBytes = ClassroomShopBook::catalogImage( auctionImage );
+	check( auctionImageBytes.isEmpty() == false, "auction image compresses" );
+	const auto auctionId = shop.startAuction( QStringLiteral("课外读物"), 10, 2, auctionImageBytes );
 	check( auctionId.isEmpty() == false, "auction started" );
+	check( shop.auction( auctionId ) && shop.auction( auctionId )->image == auctionImageBytes &&
+		   shop.auction( auctionId )->imageId.isEmpty() == false,
+		   "auction image and revision id are stored" );
+	ClassroomShopBook auctionReload( directory.path() );
+	check( auctionReload.load( QStringLiteral("Class A") ) &&
+		   auctionReload.auction( auctionId ) && auctionReload.auction( auctionId )->image == auctionImageBytes &&
+		   auctionReload.shopImage( auctionId ) == auctionImageBytes &&
+		   auctionReload.auction( auctionId )->toJson().value( QStringLiteral("hasImage") ).toBool() &&
+		   auctionReload.auction( auctionId )->toJson().value( QStringLiteral("image") ).isUndefined(),
+		   "auction image persists and is not embedded in catalog" );
 	check( shop.placeBid( auctionId, 5, QStringLiteral("2"), QStringLiteral("Li"), 100 ).
 		   contains( QStringLiteral("至少") ), "bid below start price is rejected" );
 	check( shop.placeBid( auctionId, 10, QStringLiteral("2"), QStringLiteral("Li"), 5 ).
@@ -783,6 +892,15 @@ int main( int argc, char** argv )
 										  stableRoster, stableBook, stableOptions, &reportError ) == false &&
 		   reportError.isEmpty() == false && readFixture( blockerPath ) == previousReport,
 		   "failed term report export preserves existing bytes and returns a visible error" );
+
+	ClassroomScoreBook blockedScores( blockerPath );
+	check( blockedScores.load( QStringLiteral("Blocked") ), "blocked score book starts with fresh-load semantics" );
+	ClassroomScoreEntry unsavedEntry;
+	unsavedEntry.seat = QStringLiteral("1");
+	unsavedEntry.delta = 3;
+	unsavedEntry.label = QStringLiteral("must roll back");
+	check( blockedScores.addEntry( unsavedEntry ) == false && blockedScores.entries().isEmpty(),
+		   "failed score save rolls back the in-memory entry" );
 
 	// An interrupted purchase rolls its fixed-id charge back and clears the
 	// journal without creating a redemption or decrementing stock.

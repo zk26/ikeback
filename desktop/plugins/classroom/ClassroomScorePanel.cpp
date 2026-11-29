@@ -105,15 +105,12 @@ ClassroomScorePanel::ClassroomScorePanel( const QString& dataDirectory, Classroo
 
 void ClassroomScorePanel::setClassName( const QString& className )
 {
-	if( className.isEmpty() || className == m_className ) { return; }
-	if( m_book.load( className ) == false )
-	{
-		QMessageBox::warning( this, windowTitle(), tr( "Could not load scores for %1." ).arg( className ) );
-		return;
-	}
+	if( className.isEmpty() || ( className == m_className && m_classReady ) ) { return; }
 	m_className = className;
 	m_lessonId.clear();
 	m_lessonPinned = false;
+	m_classReady = false;
+	setEnabled( false );
 	refresh();
 }
 
@@ -123,9 +120,13 @@ void ClassroomScorePanel::setCurrentLessonId( const QString& lessonId )
 	if( lessonId.isEmpty() ) { return; }
 	if( m_book.load( m_className ) == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "Could not load the score book." ) );
+		m_classReady = false;
+		setEnabled( false );
+		QMessageBox::warning( this, windowTitle(), tr( "无法加载积分账本。" ) );
 		return;
 	}
+	m_classReady = true;
+	setEnabled( true );
 	m_lessonId = lessonId;
 	m_lessonPinned = true;
 	for( const auto& lesson : m_book.lessons() )
@@ -153,10 +154,16 @@ void ClassroomScorePanel::refresh()
 	ClassroomScoreBook candidate( m_dataDirectory );
 	if( candidate.load( m_className ) == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "Could not load the score book." ) );
+		m_classReady = false;
+		m_book = ClassroomScoreBook( m_dataDirectory );
+		m_studentTable->setRowCount( 0 );
+		setEnabled( false );
+		QMessageBox::warning( this, windowTitle(), tr( "无法加载积分账本。" ) );
 		return;
 	}
 	m_book = candidate;
+	m_classReady = true;
+	setEnabled( true );
 	refreshStudentTable();
 
 	const auto rules = m_book.rules();
@@ -216,9 +223,9 @@ void ClassroomScorePanel::setupDailyTab()
 	m_lessonDate->setCalendarPopup( true );
 	m_lessonDate->setDate( QDate::currentDate() );
 	m_lessonTopic = new QLineEdit( page );
-	m_lessonTopic->setPlaceholderText( tr( "Lesson content" ) );
-	auto* lessonButton = new QPushButton( tr( "Set lesson" ), page );
-	lessonRow->addWidget( new QLabel( tr( "Date:" ), page ) );
+	m_lessonTopic->setPlaceholderText( tr( "课堂内容" ) );
+	auto* lessonButton = new QPushButton( tr( "确定课次" ), page );
+	lessonRow->addWidget( new QLabel( tr( "日期：" ), page ) );
 	lessonRow->addWidget( m_lessonDate );
 	lessonRow->addWidget( m_lessonTopic, 1 );
 	lessonRow->addWidget( lessonButton );
@@ -226,21 +233,21 @@ void ClassroomScorePanel::setupDailyTab()
 	connect( lessonButton, &QPushButton::clicked, this, [this]() { ensureLesson(); refreshStudentTable(); } );
 
 	m_studentTable = new QTableWidget( 0, 5, page );
-	m_studentTable->setHorizontalHeaderLabels( { tr( "Seat" ), tr( "Name" ),
-												 tr( "This lesson" ), tr( "Current total" ), tr( "Level" ) } );
+	m_studentTable->setHorizontalHeaderLabels( { tr( "座位号" ), tr( "姓名" ),
+												 tr( "本节课" ), tr( "当前总分" ), tr( "等级" ) } );
 	m_studentTable->horizontalHeader()->setSectionResizeMode( QHeaderView::Stretch );
 	m_studentTable->setSelectionBehavior( QAbstractItemView::SelectRows );
 	m_studentTable->setEditTriggers( QAbstractItemView::NoEditTriggers );
 	layout->addWidget( m_studentTable, 1 );
-	m_emptyState = new QLabel( tr( "Select a class to load its student roster." ), page );
+	m_emptyState = new QLabel( tr( "请先选择班级以加载学生名单。" ), page );
 	m_emptyState->setWordWrap( true );
 	layout->addWidget( m_emptyState );
 
 	auto* entryRow = new QHBoxLayout;
 	m_delta = new QSpinBox( page );
 	m_delta->setRange( -100, 100 );
-	auto* addButton = new QPushButton( tr( "Add entry" ), page );
-	auto* removeButton = new QPushButton( tr( "Remove last entry" ), page );
+	auto* addButton = new QPushButton( tr( "添加记录" ), page );
+	auto* removeButton = new QPushButton( tr( "删除最后一条" ), page );
 	for( int delta : { -10, -5, 1, 3, 5 } )
 	{
 		auto* quick = new QPushButton( QString::number( delta ), page );
@@ -275,25 +282,25 @@ void ClassroomScorePanel::setupDailyTab()
 
 	m_detail = new QTextEdit( page );
 	m_detail->setMaximumHeight( 130 );
-	m_detail->setPlaceholderText( tr( "Rich text detail (bold, underline, colour, font, size, image)" ) );
+	m_detail->setPlaceholderText( tr( "富文本说明（加粗、下划线、颜色、字体、字号、图片）" ) );
 	layout->addWidget( m_detail );
 	setupRichTextTools( m_detail, layout );
 
-	m_tabs->addTab( page, tr( "Daily score" ) );
+	m_tabs->addTab( page, tr( "日常积分" ) );
 }
 
 
 void ClassroomScorePanel::setupRichTextTools( QTextEdit* editor, QBoxLayout* layout )
 {
 	auto* row = new QHBoxLayout;
-	auto* bold = new QPushButton( tr( "Bold" ), this );
-	auto* underline = new QPushButton( tr( "Underline" ), this );
-	auto* colour = new QPushButton( tr( "Colour" ), this );
-	auto* font = new QPushButton( tr( "Font" ), this );
+	auto* bold = new QPushButton( tr( "加粗" ), this );
+	auto* underline = new QPushButton( tr( "下划线" ), this );
+	auto* colour = new QPushButton( tr( "颜色" ), this );
+	auto* font = new QPushButton( tr( "字体" ), this );
 	auto* size = new QSpinBox( this );
 	size->setRange( 8, 48 );
 	size->setValue( 12 );
-	auto* image = new QPushButton( tr( "Insert image" ), this );
+	auto* image = new QPushButton( tr( "插入图片" ), this );
 	for( auto* button : { bold, underline, colour, font, image } ) { row->addWidget( button ); }
 	row->addWidget( size );
 	row->addStretch( 1 );
@@ -305,12 +312,12 @@ void ClassroomScorePanel::setupRichTextTools( QTextEdit* editor, QBoxLayout* lay
 		editor->setFontUnderline( editor->fontUnderline() == false );
 	} );
 	connect( colour, &QPushButton::clicked, this, [editor, this]() {
-		const auto selected = QColorDialog::getColor( editor->textColor(), this, tr( "Text colour" ) );
+		const auto selected = QColorDialog::getColor( editor->textColor(), this, tr( "文字颜色" ) );
 		if( selected.isValid() ) { editor->setTextColor( selected ); }
 	} );
 	connect( font, &QPushButton::clicked, this, [editor, this]() {
 		bool ok = false;
-		const auto selected = QFontDialog::getFont( &ok, editor->currentFont(), this, tr( "Font" ) );
+		const auto selected = QFontDialog::getFont( &ok, editor->currentFont(), this, tr( "字体" ) );
 		if( ok ) { editor->setCurrentFont( selected ); }
 	} );
 	connect( size, QOverload<int>::of( &QSpinBox::valueChanged ), this, [editor]( int value ) {
@@ -324,8 +331,8 @@ void ClassroomScorePanel::setupRichTextTools( QTextEdit* editor, QBoxLayout* lay
 
 void ClassroomScorePanel::insertImage( QTextEdit* editor )
 {
-	const auto fileName = QFileDialog::getOpenFileName( this, tr( "Insert image" ), {},
-													   tr( "Images (*.png *.jpg *.jpeg *.bmp)" ) );
+	const auto fileName = QFileDialog::getOpenFileName( this, tr( "插入图片" ), {},
+													   tr( "图片 (*.png *.jpg *.jpeg *.bmp)" ) );
 	if( fileName.isEmpty() ) { return; }
 	QFile file( fileName );
 	if( file.open( QFile::ReadOnly ) == false ) { return; }
@@ -344,21 +351,21 @@ void ClassroomScorePanel::setupRulesTab()
 	m_baseScore = new QSpinBox( page );
 	m_baseScore->setRange( 0, 10000 );
 	m_baseScore->setValue( 100 );
-	m_publish = new QCheckBox( tr( "Publish rules to students" ), page );
-	form->addWidget( new QLabel( tr( "Base score:" ), page ) );
+	m_publish = new QCheckBox( tr( "向学生发布评分规则" ), page );
+	form->addWidget( new QLabel( tr( "基础分：" ), page ) );
 	form->addWidget( m_baseScore );
 	form->addWidget( m_publish );
 	form->addStretch( 1 );
 	layout->addLayout( form );
 
 	m_rulesEditor = new QTextEdit( page );
-	m_rulesEditor->setPlaceholderText( tr( "Scoring rules (rich text)" ) );
+	m_rulesEditor->setPlaceholderText( tr( "评分规则（富文本）" ) );
 	layout->addWidget( m_rulesEditor, 1 );
 	setupRichTextTools( m_rulesEditor, layout );
 
 	m_quickActions = new QPlainTextEdit( page );
 	m_quickActions->setMaximumHeight( 90 );
-	m_quickActions->setPlaceholderText( tr( "Quick actions, one per line: label:delta" ) );
+	m_quickActions->setPlaceholderText( tr( "快捷操作，每行一条：名称:分数" ) );
 	layout->addWidget( m_quickActions );
 
 	auto* levelRow = new QHBoxLayout;
@@ -378,10 +385,10 @@ void ClassroomScorePanel::setupRulesTab()
 		if( m_levelScheme ) { m_levelScheme->setCurrentIndex( 1 ); }
 	} );
 
-	auto* saveButton = new QPushButton( tr( "Save and publish rules" ), page );
+	auto* saveButton = new QPushButton( tr( "保存并发布规则" ), page );
 	layout->addWidget( saveButton );
 	connect( saveButton, &QPushButton::clicked, this, [this]() { saveRules(); } );
-	m_tabs->addTab( page, tr( "Rules" ) );
+	m_tabs->addTab( page, tr( "评分规则" ) );
 }
 
 
@@ -429,7 +436,7 @@ void ClassroomScorePanel::saveRules()
 			}
 		}
 	}
-	QMessageBox::information( this, windowTitle(), saved ? tr( "Scoring rules saved." ) : tr( "Could not save scoring rules." ) );
+	QMessageBox::information( this, windowTitle(), saved ? tr( "评分规则已保存。" ) : tr( "无法保存评分规则。" ) );
 }
 
 
@@ -439,8 +446,8 @@ void ClassroomScorePanel::setupCloudTab()
 	auto* layout = new QVBoxLayout( page );
 	auto* row = new QHBoxLayout;
 	m_cloudStudent = new QComboBox( page );
-	auto* generate = new QPushButton( tr( "Generate word cloud" ), page );
-	auto* exportSvg = new QPushButton( tr( "Export SVG" ), page );
+	auto* generate = new QPushButton( tr( "生成词云" ), page );
+	auto* exportSvg = new QPushButton( tr( "导出 SVG" ), page );
 	row->addWidget( m_cloudStudent, 1 );
 	row->addWidget( generate );
 	row->addWidget( exportSvg );
@@ -458,17 +465,17 @@ void ClassroomScorePanel::setupCloudTab()
 	connect( generate, &QPushButton::clicked, this, [this]() { generateCloud(); } );
 	connect( exportSvg, &QPushButton::clicked, this, [this]() {
 		generateCloud();
-		const auto fileName = QFileDialog::getSaveFileName( this, tr( "Export word cloud" ), {},
-														   tr( "SVG files (*.svg)" ) );
+		const auto fileName = QFileDialog::getSaveFileName( this, tr( "导出词云" ), {},
+														   tr( "SVG 文件 (*.svg)" ) );
 		if( fileName.isEmpty() ) { return; }
 		QSaveFile file( fileName );
 		const auto ok = file.open( QFile::WriteOnly ) &&
 						file.write( m_lastCloudSvg ) == m_lastCloudSvg.size() &&
 						file.commit();
 		QMessageBox::information( this, windowTitle(),
-								  ok ? tr( "Word cloud exported." ) : tr( "Could not write %1" ).arg( fileName ) );
+								  ok ? tr( "词云已导出。" ) : tr( "无法写入 %1" ).arg( fileName ) );
 	} );
-	m_tabs->addTab( page, tr( "Word cloud" ) );
+	m_tabs->addTab( page, tr( "词云" ) );
 }
 
 
@@ -511,26 +518,26 @@ void ClassroomScorePanel::setupReportTab()
 	m_reportTo->setCalendarPopup( true );
 	m_reportTo->setDate( QDate::currentDate() );
 	m_term = new QLineEdit( page );
-	m_term->setPlaceholderText( tr( "Term name" ) );
-	row->addWidget( new QLabel( tr( "From:" ), page ) );
+	m_term->setPlaceholderText( tr( "学期名称" ) );
+	row->addWidget( new QLabel( tr( "开始日期：" ), page ) );
 	row->addWidget( m_reportFrom );
-	row->addWidget( new QLabel( tr( "To:" ), page ) );
+	row->addWidget( new QLabel( tr( "结束日期：" ), page ) );
 	row->addWidget( m_reportTo );
 	row->addWidget( m_term, 1 );
 	layout->addLayout( row );
 
-	m_includeRules = new QCheckBox( tr( "Include scoring rules sheet" ), page );
-	m_attendanceColumn = new QCheckBox( tr( "Include attendance column" ), page );
+	m_includeRules = new QCheckBox( tr( "包含评分规则工作表" ), page );
+	m_attendanceColumn = new QCheckBox( tr( "包含考勤列" ), page );
 	m_attendanceColumn->setChecked( true );
-	m_includeDetails = new QCheckBox( tr( "Include per-entry score details" ), page );
+	m_includeDetails = new QCheckBox( tr( "包含每条积分明细" ), page );
 	m_includeDetails->setChecked( true );
 	layout->addWidget( m_includeRules );
 	layout->addWidget( m_attendanceColumn );
 	layout->addWidget( m_includeDetails );
 
 	auto* buttons = new QHBoxLayout;
-	auto* xlsButton = new QPushButton( tr( "Export Excel (.xls)" ), page );
-	auto* csvButton = new QPushButton( tr( "Export CSV" ), page );
+	auto* xlsButton = new QPushButton( tr( "导出 Excel（.xls）" ), page );
+	auto* csvButton = new QPushButton( tr( "导出 CSV" ), page );
 	buttons->addWidget( xlsButton );
 	buttons->addWidget( csvButton );
 	buttons->addStretch( 1 );
@@ -538,7 +545,7 @@ void ClassroomScorePanel::setupReportTab()
 	layout->addStretch( 1 );
 	connect( xlsButton, &QPushButton::clicked, this, [this]() { exportReport( true ); } );
 	connect( csvButton, &QPushButton::clicked, this, [this]() { exportReport( false ); } );
-	m_tabs->addTab( page, tr( "Term report" ) );
+	m_tabs->addTab( page, tr( "学期报表" ) );
 }
 
 
@@ -553,8 +560,8 @@ void ClassroomScorePanel::exportReport( bool xls )
 	options.attendanceColumn = m_attendanceColumn->isChecked();
 	options.includeDetails = m_includeDetails->isChecked();
 
-	const auto filter = xls ? tr( "Excel 2003 XML (*.xls)" ) : tr( "CSV files (*.csv)" );
-	const auto fileName = QFileDialog::getSaveFileName( this, tr( "Export class report" ), {}, filter );
+	const auto filter = xls ? tr( "Excel 2003 XML (*.xls)" ) : tr( "CSV 文件 (*.csv)" );
+	const auto fileName = QFileDialog::getSaveFileName( this, tr( "导出班级报表" ), {}, filter );
 	if( fileName.isEmpty() ) { return; }
 
 	QString error;
@@ -577,8 +584,8 @@ void ClassroomScorePanel::exportReport( bool xls )
 			ok = writeFileCompletely( detailsName, ClassroomTermReport::toDetailsCsv( m_book, options ), &error );
 		}
 	}
-	if( ok ) { QMessageBox::information( this, windowTitle(), tr( "Report exported." ) ); }
-	else { QMessageBox::warning( this, windowTitle(), tr( "Could not write %1: %2" ).arg( fileName, error ) ); }
+	if( ok ) { QMessageBox::information( this, windowTitle(), tr( "报表已导出。" ) ); }
+	else { QMessageBox::warning( this, windowTitle(), tr( "无法写入 %1：%2" ).arg( fileName, error ) ); }
 }
 
 
@@ -602,12 +609,22 @@ bool ClassroomScorePanel::ensureLessonLocked()
 
 void ClassroomScorePanel::refreshStudentTable()
 {
+	if( m_classReady == false || m_className.isEmpty() )
+	{
+		m_studentTable->setRowCount( 0 );
+		if( m_emptyState )
+		{
+			m_emptyState->setVisible( true );
+			m_emptyState->setText( tr( "无法加载班级积分账本，积分暂不可用。" ) );
+		}
+		return;
+	}
 	const auto* item = m_roster.findClass( m_className );
 	if( m_emptyState )
 	{
 		m_emptyState->setVisible( item == nullptr || item->students.isEmpty() );
-		m_emptyState->setText( item == nullptr ? tr( "Select a class to load its student roster." ) :
-			tr( "This class has no students yet. Add students on the class management page." ) );
+		m_emptyState->setText( item == nullptr ? tr( "请先选择班级以加载学生名单。" ) :
+			tr( "该班级还没有学生，请先在班级管理中添加。" ) );
 	}
 	if( item == nullptr ) { m_studentTable->setRowCount( 0 ); return; }
 
@@ -668,10 +685,15 @@ void ClassroomScorePanel::addEntry( int delta, const QString& label )
 	const auto seat = currentSeat();
 	if( seat.isEmpty() )
 	{
-		QMessageBox::information( this, windowTitle(), tr( "Please select a student row first." ) );
+		QMessageBox::information( this, windowTitle(), tr( "请先选择一名学生。" ) );
 		return;
 	}
-	addEntryForSeat( seat, delta, label, m_detail->toHtml() );
+	if( addEntryForSeat( seat, delta, label, m_detail->toHtml() ) == false )
+	{
+		QMessageBox::warning( this, windowTitle(),
+			tr( "无法保存积分。积分账本可能被占用或暂不可用；填写内容已保留，可稍后重试。" ) );
+		return;
+	}
 	m_detail->clear();
 }
 
@@ -708,7 +730,7 @@ QString ClassroomScorePanel::levelForSeat( const QString& seat ) const
 bool ClassroomScorePanel::addEntryForSeat( const QString& seat, int delta, const QString& label,
 										   const QString& richText )
 {
-	if( seat.isEmpty() || m_className.isEmpty() ) { return false; }
+	if( seat.isEmpty() || m_className.isEmpty() || m_classReady == false ) { return false; }
 	QLockFile lock( m_book.filePath( m_className ) + QStringLiteral( ".lock" ) );
 	if( tryLockScoreBook( lock.fileName(), lock ) == false || m_book.load( m_className ) == false ) { return false; }
 	if( ensureLessonLocked() == false ) { return false; }
@@ -721,7 +743,7 @@ bool ClassroomScorePanel::addEntryForSeat( const QString& seat, int delta, const
 	entry.delta = delta;
 	entry.label = label;
 	entry.richText = richText;
-	entry.author = tr( "Teacher" );
+	entry.author = tr( "教师" );
 	if( m_book.addEntry( entry ) == false )
 	{
 		m_book.load( m_className );

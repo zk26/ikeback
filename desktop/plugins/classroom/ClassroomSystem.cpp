@@ -39,16 +39,24 @@ static QString s_lastError;
 										QByteArray* output = nullptr )
 {
 	QProcess process;
+	QByteArray captured;
 	process.start( program, arguments );
 	if( process.waitForFinished( 15000 ) == false )
 	{
-		s_lastError = process.errorString();
+		captured = process.readAllStandardOutput() + process.readAllStandardError();
+		if( output ) { *output = captured; }
+		s_lastError = captured.isEmpty() ? process.errorString() :
+			QString::fromLocal8Bit( captured ).trimmed().left( 4000 );
 		return false;
 	}
-	if( output ) { *output = process.readAllStandardOutput() + process.readAllStandardError(); }
+	captured = process.readAllStandardOutput() + process.readAllStandardError();
+	if( output ) { *output = captured; }
 	if( process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0 )
 	{
-		s_lastError = QStringLiteral("%1 exited with code %2").arg( program ).arg( process.exitCode() );
+		const auto detail = QString::fromLocal8Bit( captured ).trimmed();
+		s_lastError = detail.isEmpty()
+			? QStringLiteral("%1 exited with code %2").arg( program ).arg( process.exitCode() )
+			: detail.left( 4000 );
 		return false;
 	}
 	return true;
@@ -242,53 +250,121 @@ bool ClassroomSystem::setMute( bool muted )
 }
 
 
-bool ClassroomSystem::setInternetBlock( bool blocked, const QString& teacherIp )
-{
 #ifdef Q_OS_WIN
-	// Windows Firewall is the user-mode configuration interface of WFP. Using the
-	// signed netsh binary keeps Defender happy and needs no driver or extra library.
-	if( blocked )
+static bool configureFirewallRule( const QString& name, const QStringList& properties )
+{
+	QByteArray existing;
+	const auto prefix = QStringList{ QStringLiteral("advfirewall"), QStringLiteral("firewall") };
+	if( runProgram( QStringLiteral("netsh.exe"), prefix +
+					QStringList{ QStringLiteral("show"), QStringLiteral("rule"),
+								 QStringLiteral("name=%1").arg( name ) }, &existing ) &&
+		QString::fromLocal8Bit( existing ).contains( name, Qt::CaseInsensitive ) )
 	{
-		if( runProgram( QStringLiteral("netsh.exe"),
-						{ QStringLiteral("advfirewall"), QStringLiteral("firewall"), QStringLiteral("add"),
-						  QStringLiteral("rule"), QStringLiteral("name=ClassroomInternetGuard"),
-						  QStringLiteral("dir=out"), QStringLiteral("action=block") } ) == false )
-		{
-			return false;
-		}
-		// remoteip= is parsed by netsh and accepts CIDR ranges. Only a validated
-		// single host may be added, otherwise "0.0.0.0/0" would whitelist the
-		// whole Internet on top of the outbound block.
-		const auto safeIp = Classroom::sanitizeUnicastIp( teacherIp );
-		if( teacherIp.trimmed().isEmpty() == false && safeIp.isEmpty() )
-		{
-			qWarning( "ikeback: rejected invalid teacherIp for InternetGuard allow rule" );
-		}
-		if( safeIp.isEmpty() == false )
-		{
-			runProgram( QStringLiteral("netsh.exe"),
-						{ QStringLiteral("advfirewall"), QStringLiteral("firewall"), QStringLiteral("add"),
-						  QStringLiteral("rule"), QStringLiteral("name=ClassroomInternetGuardAllow"),
-						  QStringLiteral("dir=out"), QStringLiteral("action=allow"),
-						  QStringLiteral("remoteip=%1").arg( safeIp ) } );
-		}
+		auto arguments = prefix;
+		arguments << QStringLiteral("set") << QStringLiteral("rule")
+				  << QStringLiteral("name=%1").arg( name ) << QStringLiteral("new");
+		arguments.append( properties );
+		return runProgram( QStringLiteral("netsh.exe"), arguments );
+	}
+
+	auto arguments = prefix;
+	arguments << QStringLiteral("add") << QStringLiteral("rule")
+			  << QStringLiteral("name=%1").arg( name );
+	arguments.append( properties );
+	return runProgram( QStringLiteral("netsh.exe"), arguments );
+}
+
+static bool removeFirewallRule( const QString& name )
+{
+	QByteArray output;
+	const auto prefix = QStringList{ QStringLiteral("advfirewall"), QStringLiteral("firewall") };
+	if( runProgram( QStringLiteral("netsh.exe"), prefix +
+					QStringList{ QStringLiteral("delete"), QStringLiteral("rule"),
+								 QStringLiteral("name=%1").arg( name ) }, &output ) )
+	{
 		return true;
 	}
 
-	const bool removed = runProgram( QStringLiteral("netsh.exe"),
-									 { QStringLiteral("advfirewall"), QStringLiteral("firewall"),
-									   QStringLiteral("delete"), QStringLiteral("rule"),
-									   QStringLiteral("name=ClassroomInternetGuard") } );
-	runProgram( QStringLiteral("netsh.exe"),
-				{ QStringLiteral("advfirewall"), QStringLiteral("firewall"), QStringLiteral("delete"),
-				  QStringLiteral("rule"), QStringLiteral("name=ClassroomInternetGuardAllow") } );
-	return removed;
+	const auto deleteError = s_lastError;
+	QByteArray existing;
+	const auto queried = runProgram( QStringLiteral("netsh.exe"), prefix +
+				QStringList{ QStringLiteral("show"), QStringLiteral("rule"),
+							 QStringLiteral("name=%1").arg( name ) }, &existing );
+	const auto detail = QString::fromLocal8Bit( existing );
+	const auto queryFailed = ( queried == false && detail.trimmed().isEmpty() ) ||
+		detail.contains( QStringLiteral("access is denied"), Qt::CaseInsensitive ) ||
+		detail.contains( QStringLiteral("requires elevation"), Qt::CaseInsensitive ) ||
+		detail.contains( QStringLiteral("失败"), Qt::CaseInsensitive ) ||
+		detail.contains( QStringLiteral("拒绝"), Qt::CaseInsensitive ) ||
+		detail.contains( QStringLiteral("权限"), Qt::CaseInsensitive ) ||
+		detail.contains( QStringLiteral("提升"), Qt::CaseInsensitive ) ||
+		detail.contains( QStringLiteral("错误"), Qt::CaseInsensitive );
+	if( queryFailed == false && detail.contains( name, Qt::CaseInsensitive ) == false )
+	{
+		return true;
+	}
+	s_lastError = deleteError;
+	return false;
+}
+
+bool ClassroomSystem::setInternetBlock( bool blocked, const QString& teacherIp )
+{
+	const auto safeIp = Classroom::sanitizeUnicastIp( teacherIp );
+	if( blocked && safeIp.isEmpty() )
+	{
+		s_lastError = QStringLiteral("A valid reachable teacher IP is required before blocking the Internet");
+		return false;
+	}
+
+	if( blocked == false )
+	{
+		if( removeFirewallRule( QStringLiteral("ClassroomInternetGuard") ) == false ) { return false; }
+		if( removeFirewallRule( QStringLiteral("ClassroomInternetGuardV6") ) == false ) { return false; }
+		return removeFirewallRule( QStringLiteral("ClassroomInternetGuardAllow") );
+	}
+
+	const auto blockedRanges = Classroom::internetBlockRanges( safeIp );
+
+	// Windows block rules take precedence over allow rules. Exclude the teacher
+	// with non-overlapping ranges instead of relying on an ineffective exception.
+	if( configureFirewallRule( QStringLiteral("ClassroomInternetGuard"),
+			{ QStringLiteral("dir=out"), QStringLiteral("action=block"),
+			  QStringLiteral("protocol=any"), QStringLiteral("profile=any"),
+			  QStringLiteral("enable=yes"), QStringLiteral("interfacetype=any"),
+			  QStringLiteral("remoteip=%1").arg( blockedRanges.join( QLatin1Char(',') ) ) } ) == false )
+	{
+		return false;
+	}
+	if( configureFirewallRule( QStringLiteral("ClassroomInternetGuardV6"),
+			{ QStringLiteral("dir=out"), QStringLiteral("action=block"),
+			  QStringLiteral("protocol=any"), QStringLiteral("profile=any"),
+			  QStringLiteral("enable=yes"), QStringLiteral("interfacetype=any"),
+			  QStringLiteral("remoteip=%1").arg( Classroom::internetBlockRangeV6() ) } ) == false )
+	{
+		const auto ipv6Error = s_lastError;
+		if( removeFirewallRule( QStringLiteral("ClassroomInternetGuard") ) == false )
+		{
+			const auto rollbackError = s_lastError;
+			s_lastError = ipv6Error + QStringLiteral("\nRollback failed: ") + rollbackError;
+		}
+		else
+		{
+			s_lastError = ipv6Error;
+		}
+		return false;
+	}
+	removeFirewallRule( QStringLiteral("ClassroomInternetGuardAllow") );
+	return true;
+}
 #else
+bool ClassroomSystem::setInternetBlock( bool blocked, const QString& teacherIp )
+{
 	Q_UNUSED(blocked)
 	Q_UNUSED(teacherIp)
+	s_lastError = QStringLiteral("Internet blocking is only available on Windows");
 	return false;
-#endif
 }
+#endif
 
 
 QString ClassroomSystem::softwareInstallCommand( const QString& packagePath )

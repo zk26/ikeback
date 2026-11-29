@@ -57,8 +57,8 @@ bash desktop/scripts/collect-windows-runtime.sh
 `plugins/` 子目录，运行时 DLL 由 `ntldd` 递归收集，**不要**自己手工拷贝 DLL 白名单。
 服务进程 `ikeback-service.exe` 以 `LocalSystem` 运行，负责在会话里拉起 `ikeback-server.exe`
 与 `ikeback-worker.exe`；**worker 本身运行在登录用户的交互会话，不是 SYSTEM**。
-`uwfmgr.exe`、`netsh.exe`、`shutdown.exe` 由 worker 调用，登录账户需具备管理员权限；
-写 `HKLM` 的卸载保护会读回确认，失败会在教师端活动日志里显示，不会静默报成功。
+防火墙阻断与卸载保护由 `LocalSystem` 服务端在 `ikeback-server.exe` 中执行；客户端退出保护需服务端写入 HKLM、Worker 写入 HKCU 并回执确认。
+`netsh.exe`、`shutdown.exe` 与 UWF 命令由服务端或 Worker 按各自权限调用；不要求学生以管理员账户登录。
 
 ### 手机端
 
@@ -126,6 +126,7 @@ cd mobile
 - 缓存建议 DISK ≥ 8192 MB，阈值 75% / 95%；RAM/DISK 两套都要配好。
 - 装完**必须恢复还原**，否则机器会一直不还原。
 - 绿色软件部署到 `C:\IkebackApps`。安装器只允许普通用户读取/执行已部署目录；每次部署由当前登录用户持有暂存目录的受保护 ACL，激活后其他普通用户不能改写程序文件。若需换另一个 Windows 账户重新部署同一目录，应先由管理员迁移该包目录的所有权。
+- 若受限 ACL 已成功、但最后的“仅允许创建子目录”授权被系统策略拒绝，安装器会显示警告并继续；这不影响已部署程序的读写保护。需要补授权时，以管理员身份运行 `icacls "C:\IkebackApps" /grant "*S-1-5-32-545:(AD)"`，不要使用 `/grant:r`，以免移除普通用户的读取/执行权限。
 - 卸载学生端会清理产品管理的 `C:\IkebackApps`、部署备份/状态以及学生端保护注册表项；请先导出需要保留的绿色软件或数据。
 
 断网功能用 `netsh advfirewall`（Windows 防火墙 = WFP 用户态配置接口）加出站阻断规则，并自动为教师机 IP 加放行例外，避免把控制通道一起断掉。

@@ -26,6 +26,7 @@
 
 #include <QAbstractListModel>
 #include <QImage>
+#include <QSet>
 
 #include "ComputerListModel.h"
 #include "ComputerControlInterface.h"
@@ -58,6 +59,9 @@ public:
 
 	void reload();
 
+	bool addSupplementalInterface( const ComputerControlInterface::Pointer& controlInterface );
+	void removeSupplementalInterface( const ComputerControlInterface::Pointer& controlInterface );
+
 Q_SIGNALS:
 	void stateChanged(QModelIndex);
 	void activeFeaturesChanged( QModelIndex );
@@ -79,6 +83,7 @@ private:
 	void updateSessionInfo(const QModelIndex& index);
 
 	void startComputerControlInterface( ComputerControlInterface* controlInterface );
+	void trackComputerControlInterface( ComputerControlInterface* controlInterface );
 	void stopComputerControlInterface( const ComputerControlInterface::Pointer& controlInterface );
 
 	double averageAspectRatio() const;
@@ -103,5 +108,7 @@ private:
 	QSize m_computerScreenSize{};
 
 	ComputerControlInterfaceList m_computerControlInterfaces{};
+	QHash<QString, ComputerControlInterface::Pointer> m_supplementalInterfaces;
+	QSet<ComputerControlInterface*> m_trackedInterfaces;
 
 };

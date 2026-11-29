@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QPair>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 struct ClassroomScoreLesson
@@ -19,6 +20,10 @@ struct ClassroomScoreLesson
 	QString id;
 	QDate date;
 	QString topic;
+	QDateTime startedAt;
+	QDateTime finishedAt;
+	QString subject;
+	QStringList activeTools;
 
 	QJsonObject toJson() const;
 	static ClassroomScoreLesson fromJson( const QJsonObject& object );
@@ -95,6 +100,10 @@ public:
 	const QVector<ClassroomScoreEntry>& entries() const { return m_entries; }
 	const QVector<ClassroomAttendance>& attendance() const { return m_attendance; }
 	const ClassroomScoreRules& rules() const { return m_rules; }
+
+	QVector<ClassroomScoreLesson> activeLessons() const;
+	bool finishLesson( const QString& lessonId );
+	bool setActiveTools( const QString& lessonId, const QStringList& ids );
 
 	bool setRules( const ClassroomScoreRules& rules );
 	QString ensureLesson( const QDate& date, const QString& topic );

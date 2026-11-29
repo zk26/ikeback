@@ -80,9 +80,15 @@ static QJsonArray toQuickActionArray( const QVector<QPair<QString, int>>& action
 
 QJsonObject ClassroomScoreLesson::toJson() const
 {
+	QJsonArray tools;
+	for( const auto& tool : activeTools ) { tools.append( tool ); }
 	return { { QStringLiteral("id"), id },
 			 { QStringLiteral("date"), date.toString( Qt::ISODate ) },
-			 { QStringLiteral("topic"), topic } };
+			 { QStringLiteral("topic"), topic },
+			 { QStringLiteral("startedAt"), startedAt.toString( Qt::ISODateWithMs ) },
+			 { QStringLiteral("finishedAt"), finishedAt.toString( Qt::ISODateWithMs ) },
+			 { QStringLiteral("subject"), subject },
+			 { QStringLiteral("activeTools"), tools } };
 }
 
 
@@ -92,6 +98,19 @@ ClassroomScoreLesson ClassroomScoreLesson::fromJson( const QJsonObject& object )
 	lesson.id = object.value( QStringLiteral("id") ).toString();
 	lesson.date = QDate::fromString( object.value( QStringLiteral("date") ).toString(), Qt::ISODate );
 	lesson.topic = object.value( QStringLiteral("topic") ).toString();
+	lesson.startedAt = QDateTime::fromString( object.value( QStringLiteral("startedAt") ).toString(),
+											 Qt::ISODateWithMs );
+	lesson.finishedAt = QDateTime::fromString( object.value( QStringLiteral("finishedAt") ).toString(),
+											 Qt::ISODateWithMs );
+	lesson.subject = object.value( QStringLiteral("subject") ).toString();
+	for( const auto& tool : object.value( QStringLiteral("activeTools") ).toArray() )
+	{
+		const auto id = tool.toString().trimmed();
+		if( id.isEmpty() == false && lesson.activeTools.contains( id ) == false )
+		{
+			lesson.activeTools.append( id );
+		}
+	}
 	return lesson;
 }
 
@@ -335,9 +354,17 @@ bool ClassroomScoreBook::load( const QString& className )
 		if( value.isObject() == false ) { return false; }
 		const auto lessonObject = value.toObject();
 		if( requiredStringFieldsValid( lessonObject, { QStringLiteral("id"), QStringLiteral("date"),
-											   QStringLiteral("topic") } ) == false )
+											   QStringLiteral("topic") } ) == false ||
+			stringFieldsValid( lessonObject, { QStringLiteral("startedAt"), QStringLiteral("finishedAt"),
+											  QStringLiteral("subject") } ) == false )
 		{
 			return false;
+		}
+		const auto activeTools = lessonObject.value( QStringLiteral("activeTools") );
+		if( activeTools.isUndefined() == false && activeTools.isArray() == false ) { return false; }
+		for( const auto& tool : activeTools.toArray() )
+		{
+			if( tool.isString() == false ) { return false; }
 		}
 		stagedLessons.append( ClassroomScoreLesson::fromJson( lessonObject ) );
 		if( stagedLessons.last().id.isEmpty() || stagedLessons.last().date.isValid() == false ) { return false; }
@@ -422,17 +449,32 @@ bool ClassroomScoreBook::setRules( const ClassroomScoreRules& rules )
 }
 
 
+QVector<ClassroomScoreLesson> ClassroomScoreBook::activeLessons() const
+{
+	QVector<ClassroomScoreLesson> lessons;
+	for( const auto& lesson : m_lessons )
+	{
+		if( lesson.finishedAt.isValid() == false ) { lessons.append( lesson ); }
+	}
+	return lessons;
+}
+
+
 QString ClassroomScoreBook::ensureLesson( const QDate& date, const QString& topic )
 {
 	for( const auto& lesson : m_lessons )
 	{
-		if( lesson.date == date && lesson.topic == topic ) { return lesson.id; }
+		if( lesson.date == date && lesson.topic == topic && lesson.finishedAt.isValid() == false )
+		{
+			return lesson.id;
+		}
 	}
 
 	ClassroomScoreLesson lesson;
 	lesson.id = QUuid::createUuid().toString( QUuid::WithoutBraces ).left( 12 );
 	lesson.date = date;
 	lesson.topic = topic;
+	lesson.startedAt = QDateTime::currentDateTime();
 	m_lessons.append( lesson );
 	if( save() == false )
 	{
@@ -440,6 +482,44 @@ QString ClassroomScoreBook::ensureLesson( const QDate& date, const QString& topi
 		return {};
 	}
 	return lesson.id;
+}
+
+
+bool ClassroomScoreBook::finishLesson( const QString& lessonId )
+{
+	for( auto& lesson : m_lessons )
+	{
+		if( lesson.id != lessonId ) { continue; }
+		if( lesson.finishedAt.isValid() ) { return false; }
+		lesson.finishedAt = QDateTime::currentDateTime();
+		if( save() ) { return true; }
+		lesson.finishedAt = {};
+		return false;
+	}
+	return false;
+}
+
+
+bool ClassroomScoreBook::setActiveTools( const QString& lessonId, const QStringList& ids )
+{
+	for( auto& lesson : m_lessons )
+	{
+		if( lesson.id != lessonId ) { continue; }
+		const auto previous = lesson.activeTools;
+		lesson.activeTools.clear();
+		for( const auto& id : ids )
+		{
+			const auto tool = id.trimmed();
+			if( tool.isEmpty() == false && lesson.activeTools.contains( tool ) == false )
+			{
+				lesson.activeTools.append( tool );
+			}
+		}
+		if( save() ) { return true; }
+		lesson.activeTools = previous;
+		return false;
+	}
+	return false;
 }
 
 
@@ -451,7 +531,9 @@ bool ClassroomScoreBook::addEntry( const ClassroomScoreEntry& entry )
 	if( copy.className.isEmpty() ) { copy.className = m_className; }
 	if( copy.richText.isEmpty() ) { copy.richText = xmlEscape( copy.label ); }
 	m_entries.append( copy );
-	return save();
+	if( save() ) { return true; }
+	m_entries.removeLast();
+	return false;
 }
 
 
