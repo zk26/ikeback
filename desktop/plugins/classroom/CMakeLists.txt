@@ -54,7 +54,7 @@ if(WITH_TESTS)
 	target_include_directories(ClassroomSelfTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 	set_tests_properties(ClassroomSelfTest PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-		ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:ikeback-core>")
+		ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:ikeback-core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:classroom>")
 	if(WIN32 AND MINGW)
 		target_link_options(classroom PRIVATE "-Wl,--export-all-symbols")
 	endif()

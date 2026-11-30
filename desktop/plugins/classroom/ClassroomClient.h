@@ -45,6 +45,9 @@ public:
 	bool setRoster( const QJsonObject& roster, const QString& className, const QString& identityEpoch );
 	//! The worker never receives the bridge key, only this boolean.
 	void setKeyConfigured( bool configured );
+	void setLessonState( bool active );
+	void toggleProtection();
+	void setProtectionResult( bool success );
 	void deliverAiReply( bool success, const QString& reply, const QString& phase = {} );
 	void setIdentity( const QString& className, const QString& seat, const QString& student );
 	void clearIdentity();
@@ -75,12 +78,15 @@ public:
 	QString seat() const { return m_seat; }
 	QString student() const { return m_student; }
 	bool loggedIn() const { return m_loggedIn; }
+	bool exitProtection() const { return m_exitProtection; }
+	bool lessonActive() const { return m_lessonActive; }
 	static bool validIdentity( const QString& seat, const QString& student );
 
 Q_SIGNALS:
 	void eventOccurred( const QString& type, const QString& detail, const QString& app );
 	void identityChanged( const QString& seat, const QString& student, bool loggedIn );
 	void quitAuthorized( const QString& proof );
+	void protectionChangeRequested( bool enabled, const QString& proof );
 	void scoreRequested( bool showDetails );
 	void callTeacherRequested();
 	void checkInSubmitted( const QString& name );
@@ -101,6 +107,7 @@ private:
 	void handleLogin();
 	void showAiChat();
 	void requestQuit();
+	bool verifyAdministrator( QString* proof );
 	void updateStatus();
 	void updateVisibility();
 	void updateLoginButton();
@@ -122,6 +129,8 @@ private:
 	QPushButton* m_shopButton = nullptr;
 	QPushButton* m_callButton = nullptr;
 	QPushButton* m_quitButton = nullptr;
+	QPushButton* m_protectionButton = nullptr;
+	QPushButton* m_protectionLauncherButton = nullptr;
 
 	ClassroomAiClient* m_aiClient = nullptr;
 	ClassroomAiChatWidget* m_aiChat = nullptr;
@@ -141,6 +150,8 @@ private:
 	QString m_adminKeyHash;
 
 	bool m_loggedIn = false;
+	bool m_lessonActive = false;
+	bool m_loginInProgress = false;
 	bool m_locked = false;
 	bool m_allowSelfLogin = true;
 	bool m_aiEnabled = true;

@@ -607,12 +607,11 @@ QString withIkebackScore( const ComputerControlInterface::Pointer& controlInterf
 	const auto seat = object->property( "ikebackSeat" ).toString().trimmed();
 	const auto studentName = object->property( "ikebackStudentName" ).toString().trimmed();
 	const auto protection = object->property( "ikebackProtected" ).toBool();
-	const auto shield = protection ? QStringLiteral(":/classroom/icons/shield-on.png") :
-									 QStringLiteral(":/classroom/icons/shield-off.png");
 	const auto displayName = studentName.isEmpty() ? label : studentName;
 	const auto seatText = seat.isEmpty() ? displayName : QStringLiteral("%1 - %2").arg( seat, displayName );
-	return QStringLiteral("%1 - <img src=\"%2\" width=\"16\" height=\"16\"> - %3 分")
-		.arg( seatText.toHtmlEscaped(), shield )
+	return QStringLiteral("%1 - %2 - %3 分")
+		.arg( seatText, protection ? QCoreApplication::translate("ComputerControlListModel", "已保护") :
+									 QCoreApplication::translate("ComputerControlListModel", "未保护") )
 		.arg( score.toInt() );
 }
 }

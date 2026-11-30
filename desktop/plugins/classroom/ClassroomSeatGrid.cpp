@@ -56,8 +56,13 @@ ClassroomSeatGrid::ClassroomSeatGrid( ClassroomRoster& roster, QWidget* parent )
 
 	auto* bar = new QHBoxLayout;
 	m_viewButton = new QPushButton( tr( "列表视图" ), this );
+	m_viewButton->setObjectName( QStringLiteral("classroomListViewButton") );
 	m_viewButton->setProperty( "secondary", true );
 	m_viewButton->setToolTip( tr( "列表视图显示全部详情（包括 UWF 状态），不显示学生屏幕画面" ) );
+	m_gridButton = new QPushButton( tr( "网格" ), this );
+	m_gridButton->setObjectName( QStringLiteral("classroomGridViewButton") );
+	m_gridButton->setProperty( "secondary", true );
+	m_gridButton->setToolTip( tr( "网格视图显示学生屏幕画面，可拖动卡片调整顺序" ) );
 	m_zoomCombo = new QComboBox( this );
 	m_zoomCombo->addItem( tr( "紧凑 50%" ), 50 );
 	m_zoomCombo->addItem( tr( "舒适 75%" ), 75 );
@@ -69,6 +74,7 @@ ClassroomSeatGrid::ClassroomSeatGrid( ClassroomRoster& roster, QWidget* parent )
 	m_zoomCombo->setCurrentIndex( savedIndex >= 0 ? savedIndex : 1 );
 	m_zoomCombo->setToolTip( tr( "座位卡片缩放" ) );
 	bar->addWidget( m_viewButton );
+	bar->addWidget( m_gridButton );
 	bar->addWidget( m_zoomCombo );
 	bar->addStretch( 1 );
 	root->addLayout( bar );
@@ -100,11 +106,15 @@ ClassroomSeatGrid::ClassroomSeatGrid( ClassroomRoster& roster, QWidget* parent )
 	root->addWidget( m_table, 1 );
 
 	connect( m_viewButton, &QPushButton::clicked, this, [this]() {
-		setViewMode( m_viewMode == ViewMode::Grid ? ViewMode::List : ViewMode::Grid );
+		setViewMode( ViewMode::List );
+	} );
+	connect( m_gridButton, &QPushButton::clicked, this, [this]() {
+		setViewMode( ViewMode::Grid );
 	} );
 	connect( m_zoomCombo, QOverload<int>::of( &QComboBox::currentIndexChanged ),
 			 this, &ClassroomSeatGrid::updateZoom );
 	updateZoom( m_zoomCombo->currentIndex() );
+	setViewMode( ViewMode::Grid );
 
 	m_timer = new QTimer( this );
 	m_timer->setInterval( 2000 );
@@ -115,13 +125,19 @@ ClassroomSeatGrid::ClassroomSeatGrid( ClassroomRoster& roster, QWidget* parent )
 
 void ClassroomSeatGrid::setViewMode( ViewMode mode )
 {
-	if( m_viewMode == mode ) { return; }
+	const auto changed = m_viewMode != mode;
 	m_viewMode = mode;
 	const auto grid = mode == ViewMode::Grid;
 	m_gridPage->setVisible( grid );
 	m_table->setVisible( grid == false );
-	m_viewButton->setText( grid ? tr( "列表视图" ) : tr( "表格视图" ) );
-	refresh();
+	m_viewButton->setProperty( "secondary", grid );
+	m_gridButton->setProperty( "secondary", grid == false );
+	for( auto* button : { m_viewButton, m_gridButton } )
+	{
+		button->style()->unpolish( button );
+		button->style()->polish( button );
+	}
+	if( changed ) { refresh(); }
 }
 
 
@@ -202,7 +218,7 @@ void ClassroomSeatGrid::rebuild()
 		card->setProperty( "seatCard", true );
 		card->setFixedWidth( m_thumbWidth + 16 );
 		card->setFocusPolicy( Qt::StrongFocus );
-		card->setToolTip( tr( "拖动到另一张卡片，或聚焦卡片后按 Enter/空格选择目标，再按 Enter/空格交换；Esc 取消。" ) );
+		card->setToolTip( tr( "拖动到另一张卡片可调整顺序；聚焦卡片后按 Enter/空格选择目标，再按 Enter/空格交换；Esc 取消。" ) );
 		card->setProperty( "ikebackSeat", student.seat );
 		card->setAccessibleName( tr( "座位 %1，%2" ).arg( student.seat, student.name ) );
 		card->setAccessibleDescription( card->toolTip() );
@@ -271,7 +287,7 @@ void ClassroomSeatGrid::rebuild()
 		++index;
 	}
 
-	m_summary->setText( tr( "%2 共 %1 名学生。拖动卡片或聚焦后按 Enter/空格交换座位，Esc 取消；点击积分可加减 -5..+5 分。" )
+	m_summary->setText( tr( "%2 共 %1 名学生。拖动卡片可调整顺序，聚焦后按 Enter/空格交换座位，Esc 取消；点击积分可加减 -5..+5 分。" )
 						.arg( classItem->students.size() ).arg( m_className ) );
 	rebuildList();
 	refresh();
@@ -391,7 +407,7 @@ void ClassroomSeatGrid::refresh()
 		card.state->setProperty( "online", onlineNow );
 		card.state->setText( QStringLiteral("%1 · %2").arg( state, protectionText( card.seat ) ) );
 		const auto uwf = m_uwfProvider ? m_uwfProvider( card.seat ) : QString{};
-		card.root->setToolTip( tr( "拖动这张卡片到另一张卡片可交换位置\n%1\nUWF：%2" )
+		card.root->setToolTip( tr( "拖动这张卡片可调整显示顺序\n%1\nUWF：%2" )
 							   .arg( state, uwf.isEmpty() ? tr( "未知" ) : uwf ) );
 		if( onlineNow ) { ++online; }
 	}
@@ -402,7 +418,7 @@ void ClassroomSeatGrid::refresh()
 	}
 	else if( m_cards.isEmpty() == false )
 	{
-		m_summary->setText( tr( "%1：%2/%3 名学生在线。拖动卡片或按 Enter/空格交换座位，Esc 取消；可点击“积分”直接加减分。" )
+		m_summary->setText( tr( "%1：%2/%3 名学生在线。拖动卡片可调整顺序，或按 Enter/空格交换座位，Esc 取消；可点击“积分”直接加减分。" )
 							.arg( m_className, QString::number( online ), QString::number( m_cards.size() ) ) );
 	}
 	refreshList();
@@ -480,8 +496,10 @@ void ClassroomSeatGrid::reflow()
 	if( m_cards.isEmpty() ) { return; }
 	const auto columns = columnCount();
 	int index = 0;
-	for( auto it = m_cards.begin(); it != m_cards.end(); ++it )
+	for( const auto& seat : m_order )
 	{
+		const auto it = m_cards.constFind( seat );
+		if( it == m_cards.constEnd() ) { continue; }
 		auto* card = it.value().root;
 		m_grid->removeWidget( card );
 		m_grid->addWidget( card, index / columns, index % columns );
@@ -598,7 +616,13 @@ bool ClassroomSeatGrid::eventFilter( QObject* watched, QEvent* event )
 		const auto from = drop->mimeData()->text();
 		if( from.isEmpty() == false && from != seat )
 		{
-			swapSeats( from, seat );
+			const auto it = m_cards.constFind( seat );
+			if( it != m_cards.constEnd() )
+			{
+				const auto* target = it.value().root;
+				const auto position = target->mapFrom( static_cast<QWidget*>( watched ), drop->position().toPoint() );
+				moveSeat( from, seat, position.x() >= target->width() / 2 );
+			}
 			drop->acceptProposedAction();
 			return true;
 		}
@@ -633,4 +657,18 @@ void ClassroomSeatGrid::swapSeats( const QString& from, const QString& to )
 	rebuild();
 	const auto destination = m_cards.find( to );
 	if( destination != m_cards.end() ) { destination.value().root->setFocus(); }
+}
+
+
+void ClassroomSeatGrid::moveSeat( const QString& from, const QString& to, bool after )
+{
+	if( m_order.indexOf( from ) < 0 || m_order.indexOf( to ) < 0 || from == to ) { return; }
+	m_order.removeOne( from );
+	const auto target = m_order.indexOf( to );
+	if( target < 0 ) { return; }
+	m_order.insert( target + ( after ? 1 : 0 ), from );
+	Classroom::saveSeatOrder( m_className, m_order );
+	rebuild();
+	const auto moved = m_cards.find( from );
+	if( moved != m_cards.end() ) { moved.value().root->setFocus(); }
 }

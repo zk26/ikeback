@@ -14,6 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QStringList>
 
@@ -67,11 +68,11 @@ inline void saveSeatOrder( const QString& className, const QStringList& order )
 	root.insert( QStringLiteral("className"), className );
 	root.insert( QStringLiteral("seats"), seats );
 
-	QFile file( seatOrderPath( className ) );
+	QSaveFile file( seatOrderPath( className ) );
 	if( file.open( QFile::WriteOnly | QFile::Truncate ) )
 	{
 		const auto data = QJsonDocument( root ).toJson( QJsonDocument::Indented );
-		if( file.write( data ) != data.size() )
+		if( file.write( data ) != data.size() || file.commit() == false )
 		{
 			// A silently lost seat order reappears as "everyone back at the
 			// default seat" on the next start - never fail silently here.

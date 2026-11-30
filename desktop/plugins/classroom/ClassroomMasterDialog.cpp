@@ -600,9 +600,9 @@ void ClassroomMasterDialog::setupClassroomStatusBar()
 {
 	m_classroomStatusBar = new QFrame( this );
 	m_classroomStatusBar->setObjectName( QStringLiteral("classroomStatusBar") );
-	m_classroomStatusBar->setFixedHeight( 40 );
+	m_classroomStatusBar->setFixedHeight( 52 );
 	auto* layout = new QHBoxLayout( m_classroomStatusBar );
-	layout->setContentsMargins( 10, 4, 10, 4 );
+	layout->setContentsMargins( 10, 2, 10, 2 );
 	layout->setSpacing( 10 );
 
 	m_classroomStateLabel = new QLabel( tr( "未上课" ), m_classroomStatusBar );
@@ -611,11 +611,13 @@ void ClassroomMasterDialog::setupClassroomStatusBar()
 	m_classroomClassLabel->setProperty( "role", QStringLiteral("hint") );
 	m_classroomToolsLabel = new QLabel( m_classroomStatusBar );
 	m_classroomToolsLabel->setProperty( "role", QStringLiteral("hint") );
-	for( auto* label : { m_classroomStateLabel, m_classroomClassLabel, m_classroomToolsLabel } )
+	for( auto* label : { m_classroomStateLabel, m_classroomClassLabel } )
 	{
 		label->setMinimumWidth( 0 );
-		label->setSizePolicy( QSizePolicy::Ignored, QSizePolicy::Preferred );
+		label->setSizePolicy( QSizePolicy::Preferred, QSizePolicy::Preferred );
 	}
+	m_classroomToolsLabel->setMinimumWidth( 0 );
+	m_classroomToolsLabel->setSizePolicy( QSizePolicy::Ignored, QSizePolicy::Preferred );
 	layout->addWidget( m_classroomStateLabel );
 	layout->addWidget( m_classroomClassLabel );
 	layout->addWidget( m_classroomToolsLabel, 1 );
@@ -1628,6 +1630,7 @@ void ClassroomMasterDialog::endLesson()
 	}
 	setCurrentLesson( {} );
 	m_master.setClassroomMode( false );
+	pushKey();
 	appendTeacherEvent( EventType::connection(), tr( "课堂已结束：%1" ).arg( currentClassName() ) );
 	setToolStatus( tr( "当前课堂已结束，已保留课堂工具，可返回监控模式。" ) );
 }
@@ -1715,8 +1718,9 @@ void ClassroomMasterDialog::pushKey()
 	// Kept as a heartbeat, but the wire now carries a boolean only. A student
 	// machine must never see the key that authorises the mobile bridge.
 	auto message = Classroom::message( Command::SetSessionKey );
-	message.addArgument( Argument::KeyConfigured, sessionKey().isEmpty() == false );
-	message.addArgument( Argument::SessionId, currentSessionId() );
+	message.addArgument( Argument::KeyConfigured, sessionKey().isEmpty() == false )
+		 .addArgument( Argument::Enabled, lessonActive() )
+		 .addArgument( Argument::SessionId, currentSessionId() );
 	sendToAll( message );
 }
 

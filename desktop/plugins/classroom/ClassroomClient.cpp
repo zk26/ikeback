@@ -124,7 +124,10 @@ static QPoint clampedOnScreen( QWidget* widget, QPoint position )
 static void keepFloating( QWidget* widget )
 {
 	widget->setWindowFlags( Qt::Tool | Qt::CustomizeWindowHint | Qt::FramelessWindowHint );
-	IkebackCore::platform().coreFunctions().raiseWindow( widget, false );
+	if( IkebackCore::instance() )
+	{
+		IkebackCore::platform().coreFunctions().raiseWindow( widget, false );
+	}
 }
 
 
@@ -158,8 +161,11 @@ static void lockStudentInput()
 {
 	if( s_inputLockCount++ == 0 )
 	{
-		IkebackCore::platform().coreFunctions().setSystemUiState( false );
-		IkebackCore::platform().inputDeviceFunctions().disableInputDevices();
+		if( IkebackCore::instance() )
+		{
+			IkebackCore::platform().coreFunctions().setSystemUiState( false );
+			IkebackCore::platform().inputDeviceFunctions().disableInputDevices();
+		}
 		QGuiApplication::setOverrideCursor( Qt::BlankCursor );
 	}
 }
@@ -170,8 +176,11 @@ static void unlockStudentInput()
 	if( s_inputLockCount == 0 ) { return; }
 	if( --s_inputLockCount == 0 )
 	{
-		IkebackCore::platform().inputDeviceFunctions().enableInputDevices();
-		IkebackCore::platform().coreFunctions().setSystemUiState( true );
+		if( IkebackCore::instance() )
+		{
+			IkebackCore::platform().inputDeviceFunctions().enableInputDevices();
+			IkebackCore::platform().coreFunctions().setSystemUiState( true );
+		}
 		QGuiApplication::restoreOverrideCursor();
 	}
 }
@@ -259,6 +268,15 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	m_callButton = new QPushButton( tr( "呼叫老师" ), this );
 	m_quitButton = new QPushButton( tr( "退出学生端" ), this );
 	m_quitButton->setProperty( "quiet", true );
+	m_protectionButton = new QPushButton( tr( "开启保护" ), this );
+	m_protectionButton->setProperty( "secondary", true );
+	m_protectionLauncherButton = new QPushButton( tr( "开启保护" ), this );
+	m_protectionLauncherButton->setObjectName( QStringLiteral("classroomProtectionLauncher") );
+	m_protectionLauncherButton->setProperty( "secondary", true );
+	m_protectionLauncherButton->setWindowFlags( Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint );
+	m_protectionLauncherButton->setAttribute( Qt::WA_ShowWithoutActivating );
+	m_protectionLauncherButton->setFixedSize( 110, 30 );
+	m_protectionLauncherButton->setToolTip( tr( "开启或关闭退出与卸载保护" ) );
 
 	auto* scoreCell = new QWidget( this );
 	auto* scoreCellLayout = new QVBoxLayout( scoreCell );
@@ -276,9 +294,10 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	buttonLayout->addWidget( m_shopButton, 1, 0 );
 	buttonLayout->addWidget( m_aiButton, 1, 1 );
 	buttonLayout->addWidget( m_quitButton, 1, 2 );
+	buttonLayout->addWidget( m_protectionButton, 2, 0, 1, 3 );
 	for( int column = 0; column < 3; ++column ) { buttonLayout->setColumnStretch( column, 1 ); }
 
-	auto* hint = new QLabel( tr( "退出与卸载是否受保护，由教师端统一管理。" ), this );
+	auto* hint = new QLabel( tr( "未上课时可点击右下角保护按钮，或通过托盘菜单管理退出与卸载保护。" ), this );
 	hint->setProperty( "role", QStringLiteral("hint") );
 
 	auto* mainLayout = new QVBoxLayout( this );
@@ -302,7 +321,7 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	m_guardTimer = new QTimer( this );
 	m_guardTimer->setInterval( 1500 );
 	connect( m_guardTimer, &QTimer::timeout, this, [this]() {
-		if( m_hideAllowed == false && m_exitProtection && isVisible() == false ) { show(); }
+		if( m_hideAllowed == false && m_lessonActive && m_exitProtection && isVisible() == false ) { show(); }
 	} );
 	m_guardTimer->start();
 
@@ -324,6 +343,8 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	connect( m_callButton, &QPushButton::clicked, this, [this]() { Q_EMIT callTeacherRequested(); } );
 	connect( m_shopButton, &QPushButton::clicked, this, &ClassroomClientWidget::openShop );
 	connect( m_quitButton, &QPushButton::clicked, this, &ClassroomClientWidget::requestQuit );
+	connect( m_protectionButton, &QPushButton::clicked, this, &ClassroomClientWidget::toggleProtection );
+	connect( m_protectionLauncherButton, &QPushButton::clicked, this, &ClassroomClientWidget::toggleProtection );
 }
 
 
@@ -343,7 +364,29 @@ void ClassroomClientWidget::updateVisibility()
 	m_shopButton->setVisible( true );
 	m_aiButton->setVisible( true );
 	m_quitButton->setVisible( true );
+	m_protectionButton->setVisible( true );
+	if( m_lessonActive )
+	{
+		m_protectionLauncherButton->hide();
+	}
+	if( m_lessonActive == false || m_hideAllowed )
+	{
+		hide();
+		if( m_lessonActive == false )
+		{
+			auto* screen = screenForWidget( this );
+			if( screen )
+			{
+				const auto area = screen->availableGeometry();
+				m_protectionLauncherButton->move( area.right() - m_protectionLauncherButton->width() - 16,
+												  area.bottom() - m_protectionLauncherButton->height() - 16 );
+			}
+			m_protectionLauncherButton->show();
+		}
+		return;
+	}
 	adjustSize();
+	show();
 }
 
 
@@ -415,6 +458,66 @@ void ClassroomClientWidget::setKeyConfigured( bool configured )
 {
 	m_keyConfigured = configured;
 	updateStatus();
+}
+
+
+void ClassroomClientWidget::setLessonState( bool active )
+{
+	if( m_lessonActive == active ) { return; }
+	m_lessonActive = active;
+	if( active )
+	{
+		m_hideAllowed = false;
+		if( m_guardTimer && m_guardTimer->isActive() == false ) { m_guardTimer->start(); }
+		updateVisibility();
+		placeOnScreen();
+		show();
+		raise();
+		return;
+	}
+	const auto lockVisible = m_lockOverlay && m_lockOverlay->isVisible();
+	const auto silenceVisible = m_silencePage && m_silencePage->isVisible();
+	clearIdentity();
+	if( lockVisible && m_lockOverlay )
+	{
+		m_lockOverlay->setVisible( true );
+		m_lockOverlay->raise();
+	}
+	if( silenceVisible && m_silencePage )
+	{
+		m_silencePage->setVisible( true );
+		m_silencePage->raise();
+	}
+	m_hideAllowed = true;
+	if( m_guardTimer ) { m_guardTimer->stop(); }
+}
+
+
+void ClassroomClientWidget::toggleProtection()
+{
+	if( m_exitProtection )
+	{
+		QString proof;
+		if( verifyAdministrator( &proof ) == false ) { return; }
+		Q_EMIT protectionChangeRequested( false, proof );
+		return;
+	}
+	if( ClassroomSecrets::adminKeyHashConfigured( m_adminKeyHash ) == false )
+	{
+		QMessageBox::warning( this, windowTitle(),
+			tr( "请先让教师端配置并下发管理员密码，再开启退出与卸载保护。" ) );
+		return;
+	}
+	Q_EMIT protectionChangeRequested( true, {} );
+}
+
+
+void ClassroomClientWidget::setProtectionResult( bool success )
+{
+	if( success == false )
+	{
+		QMessageBox::warning( this, windowTitle(), tr( "保护状态保存失败，请检查当前用户权限后重试。" ) );
+	}
 }
 
 
@@ -507,10 +610,12 @@ void ClassroomClientWidget::updateStatus()
 	m_statusLabel->setProperty( "state", QString{} );
 	m_statusLabel->setText( tr( "班级：%1  |  课堂：%2" ).
 							arg( m_className.isEmpty() ? tr( "未选择" ) : m_className,
-								 m_keyConfigured ? tr( "已开始" ) : tr( "未开始" ) ) );
+								 m_lessonActive ? tr( "已开始" ) : tr( "未开始" ) ) );
 	m_statusLabel->style()->unpolish( m_statusLabel );
 	m_statusLabel->style()->polish( m_statusLabel );
 	m_lockLabel->setText( m_exitProtection ? tr( "已保护" ) : tr( "未保护" ) );
+	m_protectionButton->setText( m_exitProtection ? tr( "关闭退出与卸载保护" ) : tr( "开启退出与卸载保护" ) );
+	m_protectionLauncherButton->setText( m_exitProtection ? tr( "关闭保护" ) : tr( "开启保护" ) );
 
 	const auto protection = m_exitProtection ? tr( "已保护" ) : tr( "未保护" );
 	m_identityLabel->setText( m_loggedIn ?
@@ -569,6 +674,7 @@ void ClassroomClientWidget::updateLoginButton()
 
 void ClassroomClientWidget::handleLogin()
 {
+	if( m_loginInProgress || m_loggedIn || m_lessonActive == false ) { return; }
 	const auto seat = m_seatEdit->text().trimmed();
 	const auto name = m_nameEdit->text().trimmed();
 
@@ -582,6 +688,12 @@ void ClassroomClientWidget::handleLogin()
 		else { m_nameEdit->setFocus(); }
 		return;
 	}
+	m_loginInProgress = true;
+	struct LoginGuard
+	{
+		bool& flag;
+		~LoginGuard() { flag = false; }
+	} guard{ m_loginInProgress };
 	updateStatus();
 	if( m_className.isEmpty() )
 	{
@@ -713,26 +825,13 @@ void ClassroomClientWidget::showAiChat()
 }
 
 
-void ClassroomClientWidget::requestQuit()
+bool ClassroomClientWidget::verifyAdministrator( QString* proof )
 {
-	if( m_quitDialogOpen )
-	{
-		return;
-	}
-	if( m_exitProtection == false )
-	{
-		Q_EMIT eventOccurred( Classroom::EventType::quitAllowed(), tr( "已关闭退出保护" ), {} );
-		Q_EMIT quitAuthorized( QString{} );
-		return;
-	}
-
-	// Protected exit requires the teacher-configured super-admin key. There is
-	// intentionally no default credential and no Windows-account fallback.
 	if( ClassroomSecrets::adminKeyHashConfigured( m_adminKeyHash ) == false )
 	{
 		QMessageBox::warning( this, windowTitle(),
 			tr( "尚未配置有效的管理员密码。请联系教师配置并下发新密码后再退出。" ) );
-		return;
+		return false;
 	}
 	m_quitDialogOpen = true;
 	struct QuitDialogGuard
@@ -756,18 +855,33 @@ void ClassroomClientWidget::requestQuit()
 	Classroom::Theme::apply( &dialog );
 	centerOnScreen( &dialog );
 
-	if( dialog.exec() != QDialog::Accepted ) { return; }
+	if( dialog.exec() != QDialog::Accepted ) { return false; }
 
-	if( ClassroomSecrets::verifyAdminKey( keyEdit->text(), m_adminKeyHash ) )
-	{
-		Q_EMIT eventOccurred( Classroom::EventType::quitAllowed(), tr( "管理员密码验证通过，允许退出" ), {} );
-		Q_EMIT quitAuthorized( keyEdit->text() );
-	}
-	else
+	if( ClassroomSecrets::verifyAdminKey( keyEdit->text(), m_adminKeyHash ) == false )
 	{
 		Q_EMIT eventOccurred( Classroom::EventType::quitAttempt(), tr( "管理员密码错误，拒绝退出" ), {} );
 		QMessageBox::warning( this, windowTitle(), tr( "管理员密码不正确，本次尝试已记录。" ) );
+		return false;
 	}
+	*proof = keyEdit->text();
+	return true;
+}
+
+
+void ClassroomClientWidget::requestQuit()
+{
+	if( m_quitDialogOpen ) { return; }
+	if( m_exitProtection == false )
+	{
+		Q_EMIT eventOccurred( Classroom::EventType::quitAllowed(), tr( "已关闭退出保护" ), {} );
+		Q_EMIT quitAuthorized( QString{} );
+		return;
+	}
+
+	QString proof;
+	if( verifyAdministrator( &proof ) == false ) { return; }
+	Q_EMIT eventOccurred( Classroom::EventType::quitAllowed(), tr( "管理员密码验证通过，允许退出" ), {} );
+	Q_EMIT quitAuthorized( proof );
 }
 
 
@@ -781,12 +895,13 @@ void ClassroomClientWidget::allowHide()
 		m_silencePage->hide();
 	}
 	if( m_guardTimer ) { m_guardTimer->stop(); }
-	hide();
+	updateVisibility();
 }
 
 
 void ClassroomClientWidget::reactivate()
 {
+	if( m_lessonActive == false ) { return; }
 	m_hideAllowed = false;
 	if( m_guardTimer && m_guardTimer->isActive() == false ) { m_guardTimer->start(); }
 	placeOnScreen();

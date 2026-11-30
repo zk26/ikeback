@@ -115,7 +115,8 @@ private:
 	void ensureTrayIcon();
 	void updateTrayTooltip();
 	void reportEvent( const QString& type, const QString& detail, const QString& app );
-	void applyWorkerSettings( const QJsonObject& settingsObject );
+	void applyWorkerSettings( const QJsonObject& settingsObject, bool preserveLocalProtection = true );
+	void setLocalProtection( bool enabled, const QString& proof );
 	void requestCurrentSettings();
 	void acknowledgeSettings( int revision );
 	QString localIpAddress() const;

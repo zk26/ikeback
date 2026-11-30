@@ -105,6 +105,7 @@ private:
 	int columnCount() const;
 	void updateZoom( int index );
 	void swapSeats( const QString& from, const QString& to );
+	void moveSeat( const QString& from, const QString& to, bool after );
 	void cancelKeyboardSwap();
 	QString protectionText( const QString& seat ) const;
 
@@ -124,6 +125,7 @@ private:
 	QGridLayout* m_grid = nullptr;
 	QTableWidget* m_table = nullptr;
 	QPushButton* m_viewButton = nullptr;
+	QPushButton* m_gridButton = nullptr;
 	QComboBox* m_zoomCombo = nullptr;
 	QLabel* m_summary = nullptr;
 	QTimer* m_timer = nullptr;

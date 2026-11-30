@@ -1,9 +1,9 @@
 ; ikeback - Windows installer (based on upstream Ikeback nsis/ikeback.nsi.in)
 ;
 ; Compile twice from the repository root (the release workflow supplies VERSION;
-; 5.3.6 is only the fallback defined below):
-;   makensis -DVERSION=5.3.6 -DROLE=teacher installer.nsi
-;   makensis -DVERSION=5.3.6 -DROLE=student installer.nsi
+; 5.3.8 is only the fallback defined below):
+;   makensis -DVERSION=5.3.8 -DROLE=teacher installer.nsi
+;   makensis -DVERSION=5.3.8 -DROLE=student installer.nsi
 ;
 ; ROLE=teacher : component page with "Service" (read-only, registers/starts the
 ;                ikebackService service) and "Master" (optional console).
@@ -24,7 +24,7 @@ Unicode true
 !include "nsDialogs.nsh"
 
 !ifndef VERSION
-  !define VERSION "5.3.6"
+  !define VERSION "5.3.8"
 !endif
 !ifndef ROLE
   !define ROLE "teacher"
@@ -101,9 +101,13 @@ Function un.ExitProtectionEnabled
   SetRegView 64
   ReadRegDWORD $0 ${REG_ROOT} "SOFTWARE\ikeback\Student" "UninstallProtection"
   ReadRegDWORD $1 ${REG_ROOT} "SOFTWARE\ikeback\Classroom" "ExitProtection"
+  ReadRegDWORD $2 HKCU "SOFTWARE\ikeback\Student" "UninstallProtection"
+  ReadRegDWORD $3 HKCU "SOFTWARE\ikeback\Classroom" "ExitProtection"
   ${If} $0 == 1
     Push 1
   ${ElseIf} $1 == 1
+  ${ElseIf} $2 == 1
+  ${ElseIf} $3 == 1
     Push 1
   ${Else}
     Push 0

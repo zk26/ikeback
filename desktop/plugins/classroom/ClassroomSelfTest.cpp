@@ -5,8 +5,16 @@
  * This file is part of the Ikeback classroom modification.
  */
 
-#include <QGuiApplication>
+#include <QApplication>
+#include <QDateTime>
+#include <QDropEvent>
+#include <QFrame>
 #include <QImage>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTableWidget>
 #include <QDate>
 #include <QDir>
 #include <QCryptographicHash>
@@ -23,6 +31,8 @@
 #include "ClassroomData.h"
 #include "ClassroomProtocol.h"
 #include "ClassroomScore.h"
+#include "ClassroomSeatGrid.h"
+#include "ClassroomSeatOrder.h"
 #include "ClassroomSecrets.h"
 #include "ClassroomShop.h"
 #include "ClassroomTermReport.h"
@@ -45,12 +55,22 @@ static void check( bool condition, const char* what )
 	{
 		std::fprintf( stdout, "ok  : %s\n", what );
 	}
+	std::fflush( stdout );
+	std::fflush( stderr );
 }
+
+
+class TestSeatGrid : public ClassroomSeatGrid
+{
+public:
+	using ClassroomSeatGrid::ClassroomSeatGrid;
+	using ClassroomSeatGrid::eventFilter;
+};
 
 
 int main( int argc, char** argv )
 {
-	QGuiApplication app( argc, argv );
+	QApplication app( argc, argv );
 	QTemporaryDir directory;
 	check( directory.isValid(), "temporary data directory" );
 
@@ -60,6 +80,150 @@ int main( int argc, char** argv )
 		   ClassroomClientWidget::validIdentity( QStringLiteral("1"), QString{} ) == false &&
 		   ClassroomClientWidget::validIdentity( QStringLiteral("1"), QStringLiteral("\r\n") ) == false,
 		   "student identity rejects empty and whitespace-only input" );
+
+	ClassroomClientWidget studentWidget;
+	QJsonObject studentSettings;
+	studentSettings.insert( Classroom::SettingKey::adminKeyHash(),
+		ClassroomSecrets::adminKeyHash( QStringLiteral("teacher-only-secret") ) );
+	studentSettings.insert( Classroom::SettingKey::allowSelfLogin(), true );
+	studentWidget.setSettings( studentSettings );
+	app.processEvents();
+	auto* protectionLauncher = studentWidget.findChild<QPushButton*>( QStringLiteral("classroomProtectionLauncher") );
+	check( studentWidget.lessonActive() == false && studentWidget.isVisible() == false &&
+		   protectionLauncher && protectionLauncher->isVisible(),
+		   "student login card stays hidden before the lesson starts while protection remains available" );
+	studentWidget.reactivate();
+	check( studentWidget.isVisible() == false,
+		   "opening the console does not force the student login card visible" );
+	studentWidget.setRoster( QJsonObject{ { QStringLiteral("classes"), QJsonArray{} } },
+		QStringLiteral("5.1班"), QStringLiteral("epoch-1") );
+	studentWidget.setLessonState( true );
+	app.processEvents();
+	check( studentWidget.isVisible() && protectionLauncher && protectionLauncher->isVisible() == false,
+		   "starting a lesson shows the student login card and hides the standalone protection button" );
+	auto* seatInput = studentWidget.findChild<QLineEdit*>( QStringLiteral("classroomSeatInput") );
+	auto* nameInput = studentWidget.findChild<QLineEdit*>( QStringLiteral("classroomNameInput") );
+	auto* loginButton = studentWidget.findChild<QPushButton*>( QStringLiteral("classroomLoginButton") );
+	check( seatInput && nameInput && loginButton, "student login controls are available" );
+	if( seatInput && nameInput && loginButton )
+	{
+		loginButton->click();
+		check( studentWidget.loggedIn() == false, "empty student login is rejected without crashing" );
+		seatInput->setText( QStringLiteral("01") );
+		nameInput->setText( QStringLiteral("小可") );
+		check( loginButton->isEnabled(), "valid seat and name enable student login" );
+		for( int attempt = 0; attempt < 19; ++attempt )
+		{
+			loginButton->click();
+			loginButton->click();
+			app.processEvents();
+			if( studentWidget.loggedIn() == false ) { break; }
+			studentWidget.setLessonState( false );
+			studentWidget.setLessonState( true );
+			seatInput->setText( QStringLiteral("01") );
+			nameInput->setText( QStringLiteral("小可") );
+			app.processEvents();
+		}
+		loginButton->click();
+		app.processEvents();
+		check( studentWidget.loggedIn(), "repeated and reentrant student login attempts stay stable" );
+	}
+	const auto visibleSilencePages = [&studentWidget]() {
+		int visible = 0;
+		for( auto* page : studentWidget.findChildren<QWidget*>( QStringLiteral("classroomSilence") ) )
+		{
+			if( page->isVisible() ) { ++visible; }
+		}
+		return visible;
+	};
+	studentWidget.setSilence( true, QStringLiteral("肃静") );
+	studentWidget.setInputLocked( true );
+	app.processEvents();
+	check( visibleSilencePages() == 2, "silence and lock overlays are active before the lesson ends" );
+	studentWidget.setLessonState( false );
+	app.processEvents();
+	check( studentWidget.loggedIn() == false && studentWidget.isVisible() == false &&
+		   protectionLauncher && protectionLauncher->isVisible() && visibleSilencePages() == 2,
+		   "ending a lesson clears login state, hides the card, restores protection and retains active tools" );
+	studentWidget.setSilence( false, QString{} );
+	studentWidget.setInputLocked( false );
+	const auto protectionSignal = studentWidget.metaObject()->method(
+		studentWidget.metaObject()->indexOfSignal( "protectionChangeRequested(bool,QString)" ) );
+	QSignalSpy protectionSpy( &studentWidget, protectionSignal );
+	check( protectionSpy.isValid(), "protection signal is connected" );
+	check( studentWidget.exitProtection() == false &&
+		   ClassroomSecrets::adminKeyHashConfigured( studentSettings.value( Classroom::SettingKey::adminKeyHash() ).toString() ),
+		   "student protection starts disabled with a usable administrator password" );
+	if( protectionLauncher ) { protectionLauncher->click(); }
+	check( protectionSpy.count() == 1 && protectionSpy.at( 0 ).at( 0 ).toBool() &&
+		   protectionSpy.at( 0 ).at( 1 ).toString().isEmpty(),
+		   "student can request exit and uninstall protection outside a lesson" );
+	studentSettings.insert( Classroom::SettingKey::exitProtection(), true );
+	studentWidget.setSettings( studentSettings );
+	check( studentWidget.exitProtection() && studentWidget.isVisible() == false,
+		   "protection remains active while the student card is hidden" );
+
+	const auto orderClassName = QStringLiteral( "__seat_order_selftest_%1" )
+		.arg( QDateTime::currentMSecsSinceEpoch() );
+	QFile::remove( Classroom::seatOrderPath( orderClassName ) );
+	ClassroomRoster orderRoster( directory.path() );
+	ClassroomClass orderClass;
+	orderClass.name = orderClassName;
+	orderClass.students = {
+		{ QStringLiteral("01"), QStringLiteral("甲"), QStringLiteral("192.0.2.1") },
+		{ QStringLiteral("02"), QStringLiteral("乙"), QStringLiteral("192.0.2.2") },
+		{ QStringLiteral("03"), QStringLiteral("丙"), QStringLiteral("192.0.2.3") }
+	};
+	orderRoster.classes().append( orderClass );
+	TestSeatGrid seatGrid( orderRoster );
+	seatGrid.setClassName( orderClassName );
+	seatGrid.resize( 900, 600 );
+	app.processEvents();
+	auto* listViewButton = seatGrid.findChild<QPushButton*>( QStringLiteral("classroomListViewButton") );
+	auto* gridViewButton = seatGrid.findChild<QPushButton*>( QStringLiteral("classroomGridViewButton") );
+	check( listViewButton && gridViewButton, "list and grid view buttons are available" );
+	if( listViewButton && gridViewButton )
+	{
+		listViewButton->click();
+		check( seatGrid.viewMode() == ClassroomSeatGrid::ViewMode::List,
+			   "list view button opens the detailed list" );
+		gridViewButton->click();
+		check( seatGrid.viewMode() == ClassroomSeatGrid::ViewMode::Grid,
+			   "grid button opens the draggable thumbnail grid" );
+	}
+
+	QFrame* dragSource = nullptr;
+	QFrame* dropTarget = nullptr;
+	for( auto* frame : seatGrid.findChildren<QFrame*>() )
+	{
+		if( frame->property( "seatCard" ).toBool() == false ) { continue; }
+		const auto seat = frame->property( "ikebackSeat" ).toString();
+		if( seat == QStringLiteral("01") ) { dragSource = frame; }
+		if( seat == QStringLiteral("03") ) { dropTarget = frame; }
+	}
+	check( dragSource && dropTarget, "draggable student cards are available" );
+	if( dragSource && dropTarget )
+	{
+		QMimeData mime;
+		mime.setText( QStringLiteral("01") );
+		QDropEvent drop( QPointF( dropTarget->width() - 5, dropTarget->height() / 2 ),
+						 Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier );
+		seatGrid.eventFilter( dropTarget, &drop );
+		app.processEvents();
+	}
+	const auto expectedOrder = QStringList{ QStringLiteral("02"), QStringLiteral("03"), QStringLiteral("01") };
+	check( Classroom::loadSeatOrder( orderClassName ) == expectedOrder,
+		   "dragging a card inserts it at the target position and persists immediately" );
+
+	ClassroomSeatGrid reopenedGrid( orderRoster );
+	reopenedGrid.setClassName( orderClassName );
+	auto* reopenedTable = reopenedGrid.findChild<QTableWidget*>();
+	check( reopenedTable && reopenedTable->rowCount() == 3 &&
+		   reopenedTable->item( 0, 0 ) && reopenedTable->item( 0, 0 )->text() == QStringLiteral("02") &&
+		   reopenedTable->item( 1, 0 ) && reopenedTable->item( 1, 0 )->text() == QStringLiteral("03") &&
+		   reopenedTable->item( 2, 0 ) && reopenedTable->item( 2, 0 )->text() == QStringLiteral("01"),
+		   "a reopened seat grid restores the saved custom order" );
+	QFile::remove( Classroom::seatOrderPath( orderClassName ) );
 
 	check( ClassroomScoreBook::xmlEscape( QStringLiteral("a<b>&\"") ) ==
 		   QStringLiteral("a&lt;b&gt;&amp;&quot;"), "xml escaping" );

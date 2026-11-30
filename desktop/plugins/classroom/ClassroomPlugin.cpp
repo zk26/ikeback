@@ -15,6 +15,7 @@
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QMessageBox>
+#include <QMenu>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
@@ -430,6 +431,21 @@ void ClassroomPlugin::ensureTrayIcon()
 
 	m_trayIcon = new QSystemTrayIcon( QIcon( QStringLiteral(":/core/icon32.png") ), this );
 	m_trayIcon->setToolTip( Classroom::productName() );
+	auto* menu = new QMenu( m_clientWidget );
+	auto* protectionAction = menu->addAction( tr( "开启退出与卸载保护" ) );
+	connect( menu, &QMenu::aboutToShow, this, [this, protectionAction]() {
+		if( m_clientWidget == nullptr ) { return; }
+		protectionAction->setText( m_clientWidget->exitProtection() ?
+			tr( "关闭退出与卸载保护" ) : tr( "开启退出与卸载保护" ) );
+	} );
+	connect( protectionAction, &QAction::triggered, this, [this]() {
+		if( m_clientWidget ) { m_clientWidget->toggleProtection(); }
+	} );
+	auto* quitAction = menu->addAction( tr( "退出学生端" ) );
+	connect( quitAction, &QAction::triggered, this, [this]() {
+		if( m_clientWidget ) { m_clientWidget->requestProtectedQuit(); }
+	} );
+	m_trayIcon->setContextMenu( menu );
 
 	connect( m_trayIcon, &QSystemTrayIcon::activated, this,
 			 [this]( QSystemTrayIcon::ActivationReason reason ) {
@@ -806,7 +822,8 @@ ClassroomMasterDialog* ClassroomPlugin::ensureConsoleDialog( IkebackMasterInterf
 		stateMessage.addArgument( Argument::ClassName, m_dialog->className() )
 				   .addArgument( Argument::IdentityEpoch, m_dialog->identityEpoch() );
 		stateMessage.addArgument( Argument::KeyConfigured,
-								  settings()->object().value( QStringLiteral("sessionKey") ).toString().isEmpty() == false );
+								  settings()->object().value( QStringLiteral("sessionKey") ).toString().isEmpty() == false )
+				   .addArgument( Argument::Enabled, m_dialog->lessonActive() );
 		stateMessage.addArgument( Argument::SessionId,
 								  QDateTime::currentDateTime().toString( QStringLiteral("yyyyMMdd-HHmmss") ) );
 		sendFeatureMessage( stateMessage, computerControlInterfaces );
@@ -1143,13 +1160,43 @@ bool ClassroomPlugin::handleFeatureMessageFromWorker( IkebackServerInterface& se
 		}
 		return true;
 
+	case Command::SetExitProtection:
+	case Command::SetUninstallProtection:
+	{
+#ifdef Q_OS_WIN
+		const bool enabled = message.argument( Argument::Enabled ).toBool();
+		QSettings credentials( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
+							   QSettings::Registry64Format );
+		const auto hash = credentials.value( QStringLiteral("AdminKeyHash") ).toString().trimmed().toLower();
+		const bool authorized = ClassroomSecrets::adminKeyHashConfigured( hash ) &&
+			( enabled || ClassroomSecrets::verifyAdminKey(
+				message.argument( Argument::ExitProof ).toString(), hash ) );
+		if( authorized == false ) { return true; }
+		const bool uninstall = message.command<Command>() == Command::SetUninstallProtection;
+		QSettings machine( uninstall ?
+			QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student") :
+			QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"), QSettings::Registry64Format );
+		machine.setValue( uninstall ? QStringLiteral("UninstallProtection") :
+									  QStringLiteral("ExitProtection"), enabled );
+		machine.sync();
+#else
+		Q_UNUSED(server)
+#endif
+		return true;
+	}
+
 	case Command::RequestQuit:
 	{
 #ifdef Q_OS_WIN
 		QSettings policy( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
 						  QSettings::Registry64Format );
-		const bool protectedExit = policy.contains( QStringLiteral("ExitProtection") ) &&
-			policy.value( QStringLiteral("ExitProtection") ).toBool();
+		QSettings userPolicy( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
+							  QSettings::Registry64Format );
+		QSettings userUninstallPolicy( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Student"),
+									   QSettings::Registry64Format );
+		const bool protectedExit = policy.value( QStringLiteral("ExitProtection") ).toBool() ||
+			userPolicy.value( QStringLiteral("ExitProtection") ).toBool() ||
+			userUninstallPolicy.value( QStringLiteral("UninstallProtection") ).toBool();
 		if( protectedExit )
 		{
 			QSettings credentials( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
@@ -1792,6 +1839,10 @@ void ClassroomPlugin::ensureClientUi( IkebackWorkerInterface& worker )
 
 	m_worker = &worker;
 	m_clientWidget = new ClassroomClientWidget;
+	m_workerSettings = withLocalStudentProtection( m_workerSettings );
+	m_clientWidget->setSettings( m_workerSettings );
+	connect( m_clientWidget, &ClassroomClientWidget::protectionChangeRequested,
+			 this, &ClassroomPlugin::setLocalProtection );
 	m_monitor = new ClassroomMonitor( m_clientWidget );
 	ensureTrayIcon();
 
@@ -1959,15 +2010,12 @@ static QJsonObject withLocalStudentProtection( QJsonObject settingsObject )
 					QSettings::Registry64Format );
 	QSettings machineClassroom( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
 								QSettings::Registry64Format );
-	if( machineClassroom.contains( QStringLiteral("ExitProtection") ) )
-	{
-		settingsObject.insert( Classroom::SettingKey::exitProtection(),
-							   machineClassroom.value( QStringLiteral("ExitProtection") ).toBool() );
-	}
-	else
-	{
-		settingsObject.insert( Classroom::SettingKey::exitProtection(), false );
-	}
+	QSettings userStudent( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Student"),
+							QSettings::Registry64Format );
+	const auto machineProtected = machineClassroom.value( QStringLiteral("ExitProtection") ).toBool();
+	const auto userProtected = user.value( QStringLiteral("ExitProtection") ).toBool() ||
+		userStudent.value( QStringLiteral("UninstallProtection") ).toBool();
+	settingsObject.insert( Classroom::SettingKey::exitProtection(), machineProtected || userProtected );
 	if( user.contains( QStringLiteral("ExitAdminUsername") ) )
 	{
 		settingsObject.insert( Classroom::SettingKey::exitAdminUsername(),
@@ -1975,6 +2023,10 @@ static QJsonObject withLocalStudentProtection( QJsonObject settingsObject )
 	}
 	QSettings machine( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
 					   QSettings::Registry64Format );
+	if( machine.value( QStringLiteral("UninstallProtection") ).toBool() )
+	{
+		settingsObject.insert( Classroom::SettingKey::exitProtection(), true );
+	}
 	const auto storedHash = machine.value( QStringLiteral("AdminKeyHash") ).toString();
 	if( ClassroomSecrets::adminKeyHashConfigured( storedHash ) )
 	{
@@ -2025,7 +2077,7 @@ static void persistWorkerProtection( const QJsonObject& settingsObject )
 	QSettings user( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
 					QSettings::Registry64Format );
 	user.setValue( QStringLiteral("ExitProtection"),
-				   settingsObject.value( Classroom::SettingKey::exitProtection() ).toBool( false ) );
+				   settingsObject.value( Classroom::SettingKey::exitProtection() ).toBool() );
 	user.setValue( QStringLiteral("ExitAdminUsername" ),
 				   settingsObject.value( Classroom::SettingKey::exitAdminUsername() ).toString() );
 	user.sync();
@@ -2033,7 +2085,7 @@ static void persistWorkerProtection( const QJsonObject& settingsObject )
 	QSettings machine( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
 					   QSettings::Registry64Format );
 	machine.setValue( QStringLiteral("ExitProtection"),
-					  settingsObject.value( Classroom::SettingKey::exitProtection() ).toBool( false ) );
+					  settingsObject.value( Classroom::SettingKey::exitProtection() ).toBool() );
 	machine.setValue( QStringLiteral("ExitAdminUsername" ),
 					  settingsObject.value( Classroom::SettingKey::exitAdminUsername() ).toString() );
 	machine.sync();
@@ -2044,12 +2096,102 @@ static void persistWorkerProtection( const QJsonObject& settingsObject )
 }
 
 
-void ClassroomPlugin::applyWorkerSettings( const QJsonObject& settingsObject )
+void ClassroomPlugin::applyWorkerSettings( const QJsonObject& settingsObject, bool preserveLocalProtection )
 {
-	m_workerSettings = settingsObject;
-	persistWorkerProtection( settingsObject );
-	if( m_clientWidget ) { m_clientWidget->setSettings( settingsObject ); }
-	if( m_monitor ) { m_monitor->setSettings( settingsObject ); }
+	auto effectiveSettings = settingsObject;
+#ifdef Q_OS_WIN
+	if( preserveLocalProtection )
+	{
+		QSettings user( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
+						QSettings::Registry64Format );
+		QSettings userStudent( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Student"),
+								QSettings::Registry64Format );
+		QSettings machineExit( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
+							   QSettings::Registry64Format );
+		QSettings machineUninstall( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
+									QSettings::Registry64Format );
+		if( user.value( QStringLiteral("ExitProtection") ).toBool() ||
+			userStudent.value( QStringLiteral("UninstallProtection") ).toBool() ||
+			machineExit.value( QStringLiteral("ExitProtection") ).toBool() ||
+			machineUninstall.value( QStringLiteral("UninstallProtection") ).toBool() )
+		{
+			effectiveSettings.insert( SettingKey::exitProtection(), true );
+		}
+	}
+#else
+	Q_UNUSED(preserveLocalProtection)
+#endif
+	m_workerSettings = effectiveSettings;
+	persistWorkerProtection( m_workerSettings );
+	if( m_clientWidget ) { m_clientWidget->setSettings( m_workerSettings ); }
+	if( m_monitor ) { m_monitor->setSettings( m_workerSettings ); }
+}
+
+
+void ClassroomPlugin::setLocalProtection( bool enabled, const QString& proof )
+{
+#ifdef Q_OS_WIN
+	if( ClassroomSecrets::adminKeyHashConfigured(
+		m_workerSettings.value( SettingKey::adminKeyHash() ).toString() ) == false )
+	{
+		m_clientWidget->setProtectionResult( false );
+		return;
+	}
+	QSettings user( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
+					QSettings::Registry64Format );
+	QSettings userStudent( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Student"),
+							QSettings::Registry64Format );
+	user.setValue( QStringLiteral("ExitProtection"), enabled );
+	userStudent.setValue( QStringLiteral("UninstallProtection"), enabled );
+	user.sync();
+	userStudent.sync();
+
+	if( m_worker )
+	{
+		for( const auto command : { Command::SetExitProtection, Command::SetUninstallProtection } )
+		{
+			auto request = Classroom::message( command );
+			request.addArgument( Argument::Enabled, enabled )
+				.addArgument( Argument::ExitProof, proof )
+				.addArgument( Argument::OperationId, QStringLiteral("local-protection") );
+			m_worker->sendFeatureMessageReply( request );
+		}
+	}
+
+	const auto applyState = [this, enabled]() {
+		QSettings machineExit( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Classroom"),
+							   QSettings::Registry64Format );
+		QSettings machineUninstall( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
+									QSettings::Registry64Format );
+		QSettings userExit( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
+							QSettings::Registry64Format );
+		QSettings userUninstall( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Student"),
+								 QSettings::Registry64Format );
+		const bool exitActive = machineExit.value( QStringLiteral("ExitProtection") ).toBool() ||
+			userExit.value( QStringLiteral("ExitProtection") ).toBool();
+		const bool uninstallActive = machineUninstall.value( QStringLiteral("UninstallProtection") ).toBool() ||
+			userUninstall.value( QStringLiteral("UninstallProtection") ).toBool();
+		const bool active = exitActive || uninstallActive;
+		auto object = m_workerSettings;
+		object.insert( SettingKey::exitProtection(), active );
+		m_workerSettings = object;
+		if( m_clientWidget ) { m_clientWidget->setSettings( object ); }
+		if( m_monitor ) { m_monitor->setSettings( object ); }
+		const bool confirmed = ( enabled ? exitActive && uninstallActive : exitActive == false && uninstallActive == false ) &&
+			userExit.status() == QSettings::NoError && userUninstall.status() == QSettings::NoError &&
+			machineExit.status() == QSettings::NoError && machineUninstall.status() == QSettings::NoError;
+		if( m_clientWidget ) { m_clientWidget->setProtectionResult( confirmed ); }
+		reportEvent( EventType::protection(),
+			confirmed ? ( enabled ? QStringLiteral("local exit and uninstall protection enabled") :
+									QStringLiteral("local exit and uninstall protection disabled") ) :
+						QStringLiteral("local protection write/readback failed"), {} );
+	};
+	QTimer::singleShot( 750, this, applyState );
+#else
+	Q_UNUSED(enabled)
+	Q_UNUSED(proof)
+	if( m_clientWidget ) { m_clientWidget->setProtectionResult( false ); }
+#endif
 }
 
 
@@ -2216,12 +2358,11 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		m_keyConfigured = message.argument( Argument::KeyConfigured ).toBool();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
 		m_clientWidget->setKeyConfigured( m_keyConfigured );
-		m_clientWidget->reactivate();
-		IkebackCore::platform().coreFunctions().raiseWindow( m_clientWidget, false );
+		m_clientWidget->setLessonState( false );
 		resumePackageDeployment();
 		auto protectionReply = Classroom::message( Command::ProtectionStateReport );
 		protectionReply.addArgument( Argument::Enabled,
-			m_workerSettings.value( SettingKey::exitProtection() ).toBool( false ) )
+			m_workerSettings.value( SettingKey::exitProtection() ).toBool() )
 			.addArgument( Argument::Ip, m_ipAddress ).addArgument( Argument::Host, m_hostName );
 		if( m_worker ) { m_worker->sendFeatureMessageReply( protectionReply ); }
 		reportEvent( EventType::connection(), QStringLiteral("classroom client connected"), {} );
@@ -2241,7 +2382,7 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		m_keyConfigured = message.argument( Argument::KeyConfigured ).toBool();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
 		m_clientWidget->setKeyConfigured( m_keyConfigured );
-		m_clientWidget->reactivate();
+		m_clientWidget->setLessonState( message.argument( Argument::Enabled ).toBool() );
 		updateTrayTooltip();
 		if( message.argument( Argument::Revision ).isValid() )
 		{
@@ -2280,6 +2421,10 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		m_keyConfigured = message.argument( Argument::KeyConfigured ).toBool();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
 		m_clientWidget->setKeyConfigured( m_keyConfigured );
+		if( message.argument( Argument::Enabled ).isValid() )
+		{
+			m_clientWidget->setLessonState( message.argument( Argument::Enabled ).toBool() );
+		}
 		break;
 
 	case Command::SetIdentity:
@@ -2440,16 +2585,20 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 #ifdef Q_OS_WIN
 		QSettings settings( QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\ikeback\\Student"),
 							QSettings::Registry64Format );
+		QSettings userSettings( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Student"),
+								QSettings::Registry64Format );
 		actual = settings.value( QStringLiteral("UninstallProtection") ).toBool();
 		const auto canProtect = protect == false ||
 			ClassroomSecrets::adminKeyHashConfigured( settings.value( QStringLiteral("AdminKeyHash") ).toString() );
 		if( canProtect )
 		{
-			settings.setValue( QStringLiteral("UninstallProtection"), protect );
-			settings.sync();
-			actual = settings.value( QStringLiteral("UninstallProtection") ).toBool();
-			confirmed = settings.status() == QSettings::NoError && actual == protect;
-			if( confirmed == false ) { reason = QStringLiteral("HKLM write/readback failed"); }
+			userSettings.setValue( QStringLiteral("UninstallProtection"), protect );
+			userSettings.sync();
+			actual = settings.value( QStringLiteral("UninstallProtection") ).toBool() ||
+				userSettings.value( QStringLiteral("UninstallProtection") ).toBool();
+			confirmed = userSettings.status() == QSettings::NoError &&
+				userSettings.value( QStringLiteral("UninstallProtection") ).toBool() == protect;
+			if( confirmed == false ) { reason = QStringLiteral("protection state write/readback failed"); }
 		}
 		else
 		{
@@ -2888,7 +3037,7 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		const auto enabled = message.argument( Argument::Enabled ).toBool();
 		auto object = m_workerSettings;
 		object.insert( SettingKey::exitProtection(), enabled );
-		applyWorkerSettings( object );
+		applyWorkerSettings( object, false );
 		bool confirmed = true;
 		QString reason;
 #ifdef Q_OS_WIN
