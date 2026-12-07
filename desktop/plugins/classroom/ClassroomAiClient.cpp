@@ -180,8 +180,8 @@ void ClassroomAiClient::testConnection()
 	// Absolute resolution replaces either /chat/completions or
 	// /v1/chat/completions with the provider's /health endpoint.
 	auto healthUrl = endpoint.resolved( QUrl( QStringLiteral("/health") ) );
-	healthUrl.setQuery( {} );
-	healthUrl.setFragment( {} );
+	healthUrl.setQuery( QString() );
+	healthUrl.setFragment( QString() );
 
 	QNetworkRequest request( healthUrl );
 	if( m_settings.apiKey.isEmpty() == false )

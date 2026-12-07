@@ -74,14 +74,14 @@ fi
 "$PY" "$ROOT/desktop/scripts/collect_mingw_deps.py" --payload "$PAYLOAD" --ucrt "$UCRT"
 
 echo "== translations =="
-# Local builds write catalogs below build/translations; keep the repository-root
-# location as a fallback for older build layouts.
+# Local builds may write catalogs below build/translations while CI writes them
+# at the repository root. Copy both locations; Qt catalogs use distinct names.
 mkdir -p "$PAYLOAD/translations"
-if [ -d "$BUILD/translations" ]; then
-  cp "$BUILD"/translations/*.qm "$PAYLOAD/translations/" 2>/dev/null || true
-elif [ -d "$ROOT/translations" ]; then
-  cp "$ROOT"/translations/*.qm "$PAYLOAD/translations/" 2>/dev/null || true
-fi
+for dir in "$BUILD/translations" "$ROOT/translations"; do
+  if [ -d "$dir" ]; then
+    cp "$dir"/*.qm "$PAYLOAD/translations/" 2>/dev/null || true
+  fi
+done
 
 echo "== documentation and icon =="
 cp "$ROOT/LICENSE" "$PAYLOAD/LICENSE.TXT"
