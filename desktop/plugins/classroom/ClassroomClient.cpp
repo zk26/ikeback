@@ -2,6 +2,18 @@
  * ClassroomClient.cpp - non-topmost student card, popups and activity sampler
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <QtGlobal>
@@ -269,14 +281,8 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	m_quitButton = new QPushButton( tr( "退出学生端" ), this );
 	m_quitButton->setProperty( "quiet", true );
 	m_protectionButton = new QPushButton( tr( "开启保护" ), this );
+	m_protectionButton->setObjectName( QStringLiteral("classroomProtectionButton") );
 	m_protectionButton->setProperty( "secondary", true );
-	m_protectionLauncherButton = new QPushButton( tr( "开启保护" ), this );
-	m_protectionLauncherButton->setObjectName( QStringLiteral("classroomProtectionLauncher") );
-	m_protectionLauncherButton->setProperty( "secondary", true );
-	m_protectionLauncherButton->setWindowFlags( Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint );
-	m_protectionLauncherButton->setAttribute( Qt::WA_ShowWithoutActivating );
-	m_protectionLauncherButton->setFixedSize( 110, 30 );
-	m_protectionLauncherButton->setToolTip( tr( "开启或关闭退出与卸载保护" ) );
 
 	auto* scoreCell = new QWidget( this );
 	auto* scoreCellLayout = new QVBoxLayout( scoreCell );
@@ -297,7 +303,7 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	buttonLayout->addWidget( m_protectionButton, 2, 0, 1, 3 );
 	for( int column = 0; column < 3; ++column ) { buttonLayout->setColumnStretch( column, 1 ); }
 
-	auto* hint = new QLabel( tr( "未上课时可点击右下角保护按钮，或通过托盘菜单管理退出与卸载保护。" ), this );
+	auto* hint = new QLabel( tr( "课堂进行中可通过下方按钮管理退出与卸载保护；未上课时请使用托盘菜单。" ), this );
 	hint->setProperty( "role", QStringLiteral("hint") );
 
 	auto* mainLayout = new QVBoxLayout( this );
@@ -344,7 +350,6 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	connect( m_shopButton, &QPushButton::clicked, this, &ClassroomClientWidget::openShop );
 	connect( m_quitButton, &QPushButton::clicked, this, &ClassroomClientWidget::requestQuit );
 	connect( m_protectionButton, &QPushButton::clicked, this, &ClassroomClientWidget::toggleProtection );
-	connect( m_protectionLauncherButton, &QPushButton::clicked, this, &ClassroomClientWidget::toggleProtection );
 }
 
 
@@ -365,24 +370,9 @@ void ClassroomClientWidget::updateVisibility()
 	m_aiButton->setVisible( true );
 	m_quitButton->setVisible( true );
 	m_protectionButton->setVisible( true );
-	if( m_lessonActive )
-	{
-		m_protectionLauncherButton->hide();
-	}
 	if( m_lessonActive == false || m_hideAllowed )
 	{
 		hide();
-		if( m_lessonActive == false )
-		{
-			auto* screen = screenForWidget( this );
-			if( screen )
-			{
-				const auto area = screen->availableGeometry();
-				m_protectionLauncherButton->move( area.right() - m_protectionLauncherButton->width() - 16,
-												  area.bottom() - m_protectionLauncherButton->height() - 16 );
-			}
-			m_protectionLauncherButton->show();
-		}
 		return;
 	}
 	adjustSize();
@@ -495,6 +485,13 @@ void ClassroomClientWidget::setLessonState( bool active )
 
 void ClassroomClientWidget::toggleProtection()
 {
+	if( m_protectionDialogOpen ) { return; }
+	m_protectionDialogOpen = true;
+	struct ProtectionDialogGuard
+	{
+		bool& flag;
+		~ProtectionDialogGuard() { flag = false; }
+	} guard{ m_protectionDialogOpen };
 	if( m_exitProtection )
 	{
 		QString proof;
@@ -615,7 +612,6 @@ void ClassroomClientWidget::updateStatus()
 	m_statusLabel->style()->polish( m_statusLabel );
 	m_lockLabel->setText( m_exitProtection ? tr( "已保护" ) : tr( "未保护" ) );
 	m_protectionButton->setText( m_exitProtection ? tr( "关闭退出与卸载保护" ) : tr( "开启退出与卸载保护" ) );
-	m_protectionLauncherButton->setText( m_exitProtection ? tr( "关闭保护" ) : tr( "开启保护" ) );
 
 	const auto protection = m_exitProtection ? tr( "已保护" ) : tr( "未保护" );
 	m_identityLabel->setText( m_loggedIn ?
@@ -708,7 +704,7 @@ void ClassroomClientWidget::handleLogin()
 	}
 	if( rosterAccepts( seat, name ) == false )
 	{
-		Q_EMIT eventOccurred( Classroom::EventType::keyFailed(), tr( "seat/name mismatch for %1" ).arg( seat ), {} );
+		Q_EMIT eventOccurred( Classroom::EventType::keyFailed(), tr( "座位 %1 与姓名不匹配" ).arg( seat ), {} );
 		QMessageBox::warning( this, windowTitle(), tr( "座位号与姓名和班级名册不匹配。" ) );
 		return;
 	}
@@ -720,7 +716,7 @@ void ClassroomClientWidget::handleLogin()
 
 	setIdentity( m_className, seat, name );
 	setLocked( true );
-	Q_EMIT eventOccurred( Classroom::EventType::login(), tr( "student signed in at seat %1" ).arg( seat ), {} );
+	Q_EMIT eventOccurred( Classroom::EventType::login(), tr( "学生在座位 %1 签到" ).arg( seat ), {} );
 }
 
 
@@ -1119,7 +1115,7 @@ ClassroomSilencePage::~ClassroomSilencePage()
 void ClassroomSilencePage::setText( const QString& text )
 {
 	const auto value = chineseSilenceText( text );
-	m_label->setText( value.isEmpty() ? tr( "Silence" ) : value );
+	m_label->setText( value.isEmpty() ? tr( "肃静" ) : value );
 }
 
 

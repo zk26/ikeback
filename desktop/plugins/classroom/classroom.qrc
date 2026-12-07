@@ -1,4 +1,5 @@
 <!DOCTYPE RCC>
+<!-- Copyright (c) 2026 zk26; SPDX-License-Identifier: GPL-2.0-or-later -->
 <RCC version="1.0">
   <qresource prefix="/classroom">
     <file>icons/shield.png</file>

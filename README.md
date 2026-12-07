@@ -1,39 +1,70 @@
-# ikeback
+<p align="center">
+  <img src="./ikeback_logo.png" alt="ikeback Logo" width="128" height="128">
+</p>
 
-> 基于 [Veyon](https://github.com/veyon/veyon) 4.x 的教学管理定制分支。**产品名统一为英文小写 `ikeback`**。
-> 仓库：<https://github.com/zk26/ikeback> · 许可：**GPL-2.0-or-later**
-> 本分支不是 Veyon 官方版本，与上游项目无隶属关系。
-> 全部进程名 / 服务名 / 窗口名的改名清单与 GPL 修改声明见 [`NOTICE.md` §4.1](NOTICE.md)。
+<h1 align="center">ikeback</h1>
 
-一个课堂上真正能用的「看得见、管得住、记得下、评得准」的整套方案：
-教师机控制台 + 学生机常驻客户端 + 教师机数据主库 + Android 教室端 App + 本地 AI。
+<p align="center">
+  <strong>开源课堂教学管理平台</strong><br>
+  看得见、管得住、记得下、评得准
+</p>
+
+<p align="center">
+  基于 <a href="https://github.com/veyon/veyon">Veyon</a> 4.x 的教学管理定制分支，
+  集成教师机控制台、学生机客户端、Android 教室端与本地 AI。
+</p>
+
+<p align="center">
+  <a href="https://github.com/zk26/ikeback/releases"><img src="https://img.shields.io/badge/release-v5.3.9-2563eb" alt="Release v5.3.9"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-545454" alt="License GPL-2.0-or-later"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-1677ff" alt="Platform Windows and Android">
+  <img src="https://img.shields.io/badge/Qt-Qt6-41cd52" alt="Qt6">
+  <img src="https://img.shields.io/badge/status-active-22c55e" alt="Status active">
+</p>
+
+<p align="center">
+  本分支不是 Veyon 官方版本，与上游项目无隶属关系。产品名统一为英文小写 <code>ikeback</code>。
+</p>
 
 ---
 
-## 1. 仓库目录
+## 功能特性
 
-本仓库根就是整个 `G:\ikeback`，全部项目都在同一个仓库里：
+| 功能 | 说明 |
+|---|---|
+| 课堂控制台 | 屏幕广播、窗口演示、远程控制、锁屏、禁网与应用管控 |
+| 座位与签到 | 班级名单、座位网格、批量登录、实时签到与三态核对 |
+| 行为记录 | 按机器、学生和课堂记录活动，支持日志筛选与 CSV 导出 |
+| 积分与报表 | 全班加减分、个人词云、兴趣分析与期末报表 |
+| 本地 AI | OpenAI 兼容接口，学生端悬浮聊天与提问留痕 |
+| Android 教室端 | 班级管理、课堂控制、课表、名单与数据查看 |
+| 学生机保护 | UWF 写入保护、退出保护与每堂课动态密钥 |
+| 本地部署 | 数据保存在教师机，密钥不上网，不依赖云端服务 |
 
-```
-G:\ikeback\  (= 仓库根)
-├── README.md            ← 本文件：项目总入口
-├── LICENSE              GNU GPL v2 全文（与 desktop/COPYING 相同）
-├── NOTICE.md            版权、许可、修改声明、商标、隐私与无担保声明
-├── .gitignore           排除生成物 / 本机配置 / 发布产物
-│
-├── .github\workflows\   三条 GitHub Actions 流水线（编译验证 / Windows 构建 / 发布）
-├── ikeback\               桌面端（上游 Veyon 源码 + ikeback 插件）
-│   ├── README.md         桌面端视角的总入口
-│   ├── COPYING           上游 GPL v2 全文
-│   ├── plugins\classroom\ ikeback 插件源码及说明
-│   ├── docs\             全套协议与说明文档
-│   ├── scripts\          Windows 依赖收集、NSIS 安装器、图标生成脚本
-│   └── core\, master\, server\  对上游的最小扩展点
-│
-└── mobile\              ← Android 教室端 App（**唯一工程**，Android Studio 打开此目录）
+完整功能、实现位置与验收状态见 [`IKEBACK-FEATURES.md`](desktop/docs/IKEBACK-FEATURES.md)。
+
+---
+
+## 项目结构
+
+```text
+G:\veyon\                      (= 仓库根)
+├── README.md                 项目总入口
+├── LICENSE                    GNU GPL v2 全文（项目授权：GPL-2.0-or-later）
+├── NOTICE.md                  版权、许可、修改与合规声明
+├── ikeback_logo.png           品牌 Logo 源文件
+├── desktop\                   桌面端（Veyon 源码 + classroom 插件）
+│   ├── plugins\classroom\    课堂管理、签到、积分、AI 与 Bridge
+│   ├── docs\                 协议、构建、部署与发布文档
+│   └── scripts\              Windows 运行时收集与 NSIS 安装脚本
+├── mobile\                    Android 教室端 App（Android Studio 打开此目录）
+├── build\                    本机 CMake 构建目录（不提交）
+├── payload\                  可直接运行的 Windows 产物目录（不提交）
+└── dist\                     教师端 / 学生端安装包（不提交）
 ```
 
 `ikeback_logo.png` 是唯一的品牌图标来源，桌面端 `.ico` 与 Android `mipmap` 图标均由它生成。
+本机编译产物统一放在项目内的 `build\`、`payload\` 与 `dist\`，不会写入 `D:\ibuild` 工具目录。
 
 **进程与命名**：所有进程均为 `ikeback-master.exe` / `ikeback-server.exe` /
 `ikeback-worker.exe` / `ikeback-service.exe` / `ikeback-configurator.exe` /
@@ -115,7 +146,7 @@ makensis -DVERSION=5.2.1 -DROLE=student installer.nsi
 
 | 文档 | 内容 |
 |---|---|
-| [`LICENSE`](LICENSE) | GNU GPL v2 全文 |
+| [`LICENSE`](LICENSE) | GNU GPL v2 全文（项目按 GPL-2.0-or-later 授权） |
 | [`NOTICE.md`](NOTICE.md) | 版权归属、许可、修改声明、商标、隐私与无担保声明 |
 | [`desktop/docs/IKEBACK-LICENSE.md`](desktop/docs/IKEBACK-LICENSE.md) | 衍生作品与分发义务详解 |
 | [`desktop/docs/IKEBACK-THIRD-PARTY.md`](desktop/docs/IKEBACK-THIRD-PARTY.md) | 第三方组件与许可清单、分发核对清单 |

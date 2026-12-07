@@ -7,6 +7,18 @@
  * completes a committed refund, so retries never apply the delta twice.
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <QBuffer>
@@ -161,14 +173,16 @@ QString redeemFingerprint( const QString& productId, const QString& seat, const 
 bool tryLockShopFile( QLockFile& lock )
 {
 	if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ) { return false; }
-	return lock.tryLock( 1000 );
+	if( lock.tryLock( 1000 ) ) { return true; }
+	return lock.removeStaleLockFile() && lock.tryLock( 1000 );
 }
 
 
 bool tryLockScoreFile( QLockFile& lock )
 {
 	if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ) { return false; }
-	return lock.tryLock( 1000 );
+	if( lock.tryLock( 1000 ) ) { return true; }
+	return lock.removeStaleLockFile() && lock.tryLock( 1000 );
 }
 
 

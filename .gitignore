@@ -24,6 +24,8 @@ cmake_install.cmake
 *.pdb
 
 # --------------------------------------------------- ikeback release output
+build/
+payload/
 dist/
 ikeback-teacher-*.zip
 ikeback-student-*.zip

@@ -3,6 +3,18 @@
  *                     and behaviour monitoring
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #pragma once
@@ -60,7 +72,7 @@ public:
 	Plugin::Uid uid() const override { return Classroom::pluginUid(); }
 	QVersionNumber version() const override { return QVersionNumber( 1, 0 ); }
 	QString name() const override { return QStringLiteral("ikeback"); }
-	QString description() const override { return tr( "ikeback - classes, logs, scoring, analysis and control" ); }
+	QString description() const override { return tr( "ikeback - 课堂、日志、积分、分析与管控" ); }
 	QString vendor() const override { return QStringLiteral("zk26"); }
 	QString copyright() const override { return QStringLiteral("ikeback"); }
 
@@ -169,6 +181,9 @@ private:
 	QElapsedTimer m_restartPendingSince;
 	static constexpr int WorkerStartTimeoutMs = 90000;
 	bool m_stopAllowed = false;
+	//! Last lesson-active state relayed through the server, so watchdog worker
+	//! restarts can restore the student card without waiting for a heartbeat.
+	bool m_serverLessonActive = false;
 	//! Consecutive restarts that never produced a working worker. A worker that
 	//! cannot start (missing runtime DLL, blocked by security software) used to
 	//! be relaunched every 30 s forever, which is what left dozens of

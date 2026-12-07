@@ -2,6 +2,18 @@
  * ClassroomClient.h - non-topmost, non-closable student card, popups and sampler
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #pragma once
@@ -130,7 +142,6 @@ private:
 	QPushButton* m_callButton = nullptr;
 	QPushButton* m_quitButton = nullptr;
 	QPushButton* m_protectionButton = nullptr;
-	QPushButton* m_protectionLauncherButton = nullptr;
 
 	ClassroomAiClient* m_aiClient = nullptr;
 	ClassroomAiChatWidget* m_aiChat = nullptr;
@@ -165,6 +176,7 @@ private:
 	//! Only one protected-exit dialog at a time - repeated close attempts must
 	//! not stack up modal dialogs on the student desktop.
 	bool m_quitDialogOpen = false;
+	bool m_protectionDialogOpen = false;
 };
 
 

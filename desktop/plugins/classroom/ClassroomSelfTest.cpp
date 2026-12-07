@@ -3,6 +3,18 @@
  *
  * Built only with WITH_TESTS=ON via test_ikeback_plugin(classroom ClassroomSelfTest).
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <QApplication>
@@ -88,10 +100,11 @@ int main( int argc, char** argv )
 	studentSettings.insert( Classroom::SettingKey::allowSelfLogin(), true );
 	studentWidget.setSettings( studentSettings );
 	app.processEvents();
-	auto* protectionLauncher = studentWidget.findChild<QPushButton*>( QStringLiteral("classroomProtectionLauncher") );
+	auto* protectionButton = studentWidget.findChild<QPushButton*>( QStringLiteral("classroomProtectionButton") );
 	check( studentWidget.lessonActive() == false && studentWidget.isVisible() == false &&
-		   protectionLauncher && protectionLauncher->isVisible(),
-		   "student login card stays hidden before the lesson starts while protection remains available" );
+		   protectionButton != nullptr &&
+		   studentWidget.findChild<QPushButton*>( QStringLiteral("classroomProtectionLauncher") ) == nullptr,
+		   "student login card stays hidden before the lesson starts and no standalone protection popup exists" );
 	studentWidget.reactivate();
 	check( studentWidget.isVisible() == false,
 		   "opening the console does not force the student login card visible" );
@@ -99,8 +112,8 @@ int main( int argc, char** argv )
 		QStringLiteral("5.1班"), QStringLiteral("epoch-1") );
 	studentWidget.setLessonState( true );
 	app.processEvents();
-	check( studentWidget.isVisible() && protectionLauncher && protectionLauncher->isVisible() == false,
-		   "starting a lesson shows the student login card and hides the standalone protection button" );
+	check( studentWidget.isVisible(),
+		   "starting a lesson shows the student login card" );
 	auto* seatInput = studentWidget.findChild<QLineEdit*>( QStringLiteral("classroomSeatInput") );
 	auto* nameInput = studentWidget.findChild<QLineEdit*>( QStringLiteral("classroomNameInput") );
 	auto* loginButton = studentWidget.findChild<QPushButton*>( QStringLiteral("classroomLoginButton") );
@@ -143,8 +156,8 @@ int main( int argc, char** argv )
 	studentWidget.setLessonState( false );
 	app.processEvents();
 	check( studentWidget.loggedIn() == false && studentWidget.isVisible() == false &&
-		   protectionLauncher && protectionLauncher->isVisible() && visibleSilencePages() == 2,
-		   "ending a lesson clears login state, hides the card, restores protection and retains active tools" );
+		   visibleSilencePages() == 2,
+		   "ending a lesson clears login state, hides the card and retains active tools" );
 	studentWidget.setSilence( false, QString{} );
 	studentWidget.setInputLocked( false );
 	const auto protectionSignal = studentWidget.metaObject()->method(
@@ -154,7 +167,7 @@ int main( int argc, char** argv )
 	check( studentWidget.exitProtection() == false &&
 		   ClassroomSecrets::adminKeyHashConfigured( studentSettings.value( Classroom::SettingKey::adminKeyHash() ).toString() ),
 		   "student protection starts disabled with a usable administrator password" );
-	if( protectionLauncher ) { protectionLauncher->click(); }
+	if( protectionButton ) { protectionButton->click(); }
 	check( protectionSpy.count() == 1 && protectionSpy.at( 0 ).at( 0 ).toBool() &&
 		   protectionSpy.at( 0 ).at( 1 ).toString().isEmpty(),
 		   "student can request exit and uninstall protection outside a lesson" );

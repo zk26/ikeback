@@ -1,9 +1,9 @@
 ; ikeback - Windows installer (based on upstream Ikeback nsis/ikeback.nsi.in)
 ;
 ; Compile twice from the repository root (the release workflow supplies VERSION;
-; 5.3.8 is only the fallback defined below):
-;   makensis -DVERSION=5.3.8 -DROLE=teacher installer.nsi
-;   makensis -DVERSION=5.3.8 -DROLE=student installer.nsi
+; 5.3.9 is only the fallback defined below):
+;   makensis -DVERSION=5.3.9 -DROLE=teacher installer.nsi
+;   makensis -DVERSION=5.3.9 -DROLE=student installer.nsi
 ;
 ; ROLE=teacher : component page with "Service" (read-only, registers/starts the
 ;                ikebackService service) and "Master" (optional console).
@@ -24,7 +24,7 @@ Unicode true
 !include "nsDialogs.nsh"
 
 !ifndef VERSION
-  !define VERSION "5.3.8"
+  !define VERSION "5.3.9"
 !endif
 !ifndef ROLE
   !define ROLE "teacher"
@@ -65,7 +65,8 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APP_NAME} ${ROLE_EN} Setup"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "GPL-2.0-or-later; based on Veyon (c) Veyon Solutions"
+; Modified for ikeback on 2026-12-07: preserve upstream and derivative copyright.
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 zk26; upstream Copyright (c) 2017-2026 Veyon Solutions / Tobias Junghans; GPL-2.0-or-later"
 
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64

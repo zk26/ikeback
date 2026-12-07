@@ -147,10 +147,12 @@
         </widget>
        </item>
        <item row="3" column="0" colspan="2">
+        <!-- Modified for ikeback on 2026-12-07: correct upstream name and copyright notices. -->
         <widget class="QLabel" name="label_8">
          <property name="text">
-          <string notr="true">ikeback · based on Ikeback 4.x (GPL-2.0-or-later)
-Copyright © 2004-2026 Tobias Junghans / Veyon Solutions</string>
+          <string notr="true">ikeback · based on Veyon 4.x (GPL-2.0-or-later)
+Copyright © 2004-2026 Tobias Junghans / Veyon Solutions
+Copyright © 2026 zk26</string>
          </property>
         </widget>
        </item>

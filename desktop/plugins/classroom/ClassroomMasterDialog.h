@@ -2,6 +2,18 @@
  * ClassroomMasterDialog.h - teacher console for classes, logs, analysis and AI
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #pragma once
@@ -29,6 +41,7 @@ class QDateEdit;
 class QDialog;
 class QFile;
 class QFrame;
+class QGridLayout;
 class QLabel;
 class QProgressBar;
 class QLineEdit;
@@ -165,6 +178,7 @@ private:
 	void setupMonitorTab();
 	void setupSystemTab();
 	void setupSeatTab();
+	void updateSeatToolbarLayout();
 	void replayIdentityEvents();
 	ComputerControlInterfaceList controlInterfaces() const;
 	ComputerControlInterface::Pointer ensureDirectInterface( const QString& ip, const QString& hostName = QString{} );
@@ -336,8 +350,12 @@ protected:
 	QFrame* m_classroomStatusBar = nullptr;
 	QLabel* m_classroomStateLabel = nullptr;
 	QLabel* m_classroomClassLabel = nullptr;
+	QLabel* m_classroomTopicLabel = nullptr;
 	QLabel* m_classroomToolsLabel = nullptr;
 	QPushButton* m_lessonButton = nullptr;
+	QWidget* m_seatPage = nullptr;
+	QGridLayout* m_seatToolbar = nullptr;
+	QVector<QPushButton*> m_seatQuickActions;
 
 	QString m_classComboPlaceholder;
 	QString m_selectedClassName;

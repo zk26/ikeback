@@ -2,6 +2,18 @@
  * ClassroomScorePanel.h - teacher UI for daily scoring, rules, word clouds and term reports
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #pragma once
@@ -47,6 +59,7 @@ public:
 	QString levelForSeat( const QString& seat ) const;
 	bool addEntryForSeat( const QString& seat, int delta, const QString& label,
 						  const QString& richText = QString{} );
+	bool classReady() const { return m_classReady; }
 
 private:
 	void setupDailyTab();

@@ -9,7 +9,7 @@
 
 | 障碍 | 事实 | 证据 |
 |---|---|---|
-| 本机没有工具链 | 无 `cmake`、无 Qt、无 QCA、无 LibVNC | 本机 `cmake --version` 失败；Android 侧有 JDK 23 + SDK，已实测编译成功 |
+| 早期本机 PATH 未配置工具链 | 编译工具链位于 `D:\ibuild\msys64`；构建目录与产物统一放在仓库内 `G:\veyon\build`、`payload`、`dist` | 已使用 MSYS2 UCRT64 的 `cmake` / `g++` / `qmake6` / `ninja` 在项目内编译通过 `classroom` 与 `ikeback-master` |
 | **workflow 放错位置** | 仓库根是 `G:\ikeback`，但所有 workflow 都在 `desktop/.github/workflows/`；GitHub Actions **只读取仓库根** `.github/workflows/*.yml` → 从来没被触发过 | 已修：根下新建 `ikeback-build.yml` / `ikeback-release.yml` |
 | **子模块全空** | 仓库根没有 `.gitmodules`（只有 `desktop/.gitmodules`），7 个 `3rdparty/*` 目录都是 0 文件；`actions/checkout` 的 `submodules: recursive` 拉不到 | 已在 build workflow 里显式 clone |
 | **MSVC 路线不可行** | Ikeback 的 CMake 硬编码 GCC 参数：`-Wno-attributes`、`-fno-exceptions`、`-Wl,-no-undefined`、`-fPIE/-pie`、`-lws2_32`、`-mwindows`、`-Wno-*`（UltraVNC）；`windows-binaries` target 全是 `cp/strip/mv/find/sed` Unix 命令并依赖 `${MINGW_PREFIX}` | `CMakeLists.txt:106-107,256-273`、`SetDefaultTargetProperties.cmake:16,30`、`WindowsInstaller.cmake:3-6,17-69` |
@@ -180,8 +180,23 @@ LICENSE.TXT / COPYING.TXT / README.TXT / ikeback.ico
 ## 3. 路线 B：本机 Windows 编译出真正的教师端 / 学生端
 
 需要 **MSYS2 + MinGW-w64 GCC**（不是 Visual Studio）。
-**最简单的做法是照抄路线 D 的 workflow**——那份配置已在 GitHub Actions 上实测跑通，
-直接在本机 MSYS2 UCRT64 里执行同样的命令即可。
+本机已具备完整环境：`D:\ibuild\msys64`（UCRT64）。工具链只用于提供编译器等程序，
+**构建目录与产物均放在项目内**：`G:\veyon\build`、`G:\veyon\payload`、`G:\veyon\dist`。
+
+首次在项目内配置并编译：
+
+```powershell
+& 'D:\ibuild\msys64\usr\bin\bash.exe' -lc 'export MSYSTEM=UCRT64; export PATH=/d/ibuild/msys64/ucrt64/bin:$PATH; cmake -S /g/veyon/desktop -B /g/veyon/build -G Ninja -DCMAKE_PREFIX_PATH=D:/ibuild/msys64/ucrt64 -DCMAKE_BUILD_TYPE=Release -DWITH_QT6=ON -DWITH_BUNDLED_LIBVNC=ON -DWITH_WEBAPI=OFF -DWITH_TRANSLATIONS=OFF -DWITH_LTO=OFF -DWITH_PCH=OFF -DWITH_UNITY_BUILD=OFF -DWITH_STACK_PROTECTION=OFF -DWITH_TESTS=OFF -DWITH_CORE_ONLY=OFF -DCMAKE_SKIP_INSTALL_RULES=ON -DCMAKE_CXX_FLAGS="-include cmath"'
+```
+
+日常增量编译可直接执行：
+
+```powershell
+& 'D:\ibuild\msys64\usr\bin\bash.exe' -lc 'export MSYSTEM=UCRT64; export PATH=/d/ibuild/msys64/ucrt64/bin:$PATH; cmake --build /g/veyon/build --parallel 4 --target classroom windows-platform ikeback-master ikeback-configurator ikeback-cli ikeback-wcli ikeback-service ikeback-server ikeback-worker'
+```
+
+随后在仓库根执行 `bash desktop/scripts/collect-windows-runtime.sh`，即可从项目内
+`build\` 组装可直接测试的 `payload\`。完整出包仍可照抄路线 D 的 workflow。
 
 ### 3.1 准备工具链（UCRT64）
 
@@ -242,7 +257,7 @@ cmake --build build --parallel 4 --target \
 ### 3.4 生成安装程序
 
 ```bash
-cd /g/ikeback
+cd /g/veyon
 bash desktop/scripts/collect-windows-runtime.sh
 mkdir -p dist
 { printf '\xEF\xBB\xBF'; cat desktop/scripts/ikeback-installer.nsi; } > installer.nsi

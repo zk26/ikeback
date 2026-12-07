@@ -2,6 +2,18 @@
  * ClassroomBridge.cpp - lightweight teacher machine HTTP/JSON bridge for the mobile app
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <algorithm>
@@ -47,6 +59,13 @@
 static QByteArray jsonResponse( const QJsonObject& object )
 {
 	return QJsonDocument( object ).toJson( QJsonDocument::Compact );
+}
+
+
+static bool lockScoreBook( QLockFile& lock )
+{
+	if( lock.tryLock( 1000 ) ) { return true; }
+	return lock.removeStaleLockFile() && lock.tryLock( 1000 );
 }
 
 
@@ -173,10 +192,10 @@ bool ClassroomBridge::isRunning() const
 
 QString ClassroomBridge::status() const
 {
-	if( isRunning() == false ) { return tr( "Bridge stopped" ); }
-	return tr( "Bridge on %1:%2 (revision %3, lesson key %4)" )
+	if( isRunning() == false ) { return tr( "手机桥未运行" ); }
+	return tr( "手机桥运行于 %1:%2（修订 %3，课次密钥 %4）" )
 			.arg( m_bindAddress.toString(), QString::number( m_port ), QString::number( revision() ),
-				  m_sessionKey.isEmpty() ? tr( "missing - start a new lesson" ) : tr( "active" ) );
+				  m_sessionKey.isEmpty() ? tr( "缺失——请先开始上课" ) : tr( "有效" ) );
 }
 
 
@@ -844,9 +863,9 @@ void ClassroomBridge::handleRoute( QTcpSocket* socket, const QString& method,
 			ClassroomScoreBook book( m_dataDirectory );
 			QLockFile lock( book.filePath( m_className ) + QStringLiteral( ".lock" ) );
 			if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) &&
-				lock.tryLock( 1000 ) && book.load( m_className ) )
+				lockScoreBook( lock ) && book.load( m_className ) )
 			{
-				const auto lessonId = book.ensureLesson( QDate::currentDate(), tr( "Mobile scoring" ) );
+				const auto lessonId = book.ensureLesson( QDate::currentDate(), tr( "手机端加分" ) );
 				QString studentName;
 				if( const auto* classItem = m_roster.findClass( m_className ) )
 				{
@@ -1008,7 +1027,7 @@ void ClassroomBridge::handleRoute( QTcpSocket* socket, const QString& method,
 			ClassroomScoreBook book( m_dataDirectory );
 			QLockFile lock( book.filePath( m_className ) + QStringLiteral( ".lock" ) );
 			if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) &&
-				lock.tryLock( 1000 ) && book.load( m_className ) && snapshot.isEmpty() == false )
+				lockScoreBook( lock ) && book.load( m_className ) && snapshot.isEmpty() == false )
 			{
 				ok = book.appendSnapshot( snapshot );
 			}

@@ -2,6 +2,18 @@
  * ClassroomMasterDialog.cpp - teacher console for classes, logs, analysis and AI
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <algorithm>
@@ -104,6 +116,18 @@
 #include "IkebackMasterInterface.h"
 
 using namespace Classroom;
+
+namespace {
+
+// A crashed teacher console leaves a stale lock behind; QLockFile refuses to
+// take it over unless the recorded process is gone, so remove it once.
+bool lockScoreBook( QLockFile& lock )
+{
+	if( lock.tryLock( 1000 ) ) { return true; }
+	return lock.removeStaleLockFile() && lock.tryLock( 1000 );
+}
+
+} // namespace
 
 
 ClassroomMasterDialog::ClassroomMasterDialog( IkebackMasterInterface& master,
@@ -221,8 +245,8 @@ ClassroomMasterDialog::ClassroomMasterDialog( IkebackMasterInterface& master,
 	m_refreshTimer->start( 5000 );
 
 	connect( m_testAiClient, &ClassroomAiClient::finished, this, [this]( bool success, const QString& reply ) {
-		m_aiTestResult->setText( success ? tr( "Connection OK: %1" ).arg( reply.left( 160 ) )
-										: tr( "Connection failed: %1" ).arg( reply ) );
+		m_aiTestResult->setText( success ? tr( "连接成功：%1" ).arg( reply.left( 160 ) )
+										: tr( "连接失败：%1" ).arg( reply ) );
 	} );
 }
 
@@ -239,6 +263,11 @@ ClassroomMasterDialog::~ClassroomMasterDialog()
 
 bool ClassroomMasterDialog::eventFilter( QObject* watched, QEvent* event )
 {
+	if( watched == m_seatPage && event->type() == QEvent::Resize )
+	{
+		updateSeatToolbarLayout();
+		return false;
+	}
 	if( event->type() != QEvent::Wheel ) { return QWidget::eventFilter( watched, event ); }
 	auto* wheel = static_cast<QWheelEvent*>( event );
 	auto* viewport = qobject_cast<QWidget*>( watched );
@@ -546,7 +575,7 @@ void ClassroomMasterDialog::appendTeacherEvent( const QString& type, const QStri
 	{
 		if( type == EventType::login() || type == EventType::assign() || type == EventType::switchUser() )
 		{
-			m_status[ip] = tr( "signed in: %1 (%2)" ).arg( student, seat );
+			m_status[ip] = tr( "已签到：%1（%2）" ).arg( student, seat );
 		}
 		else if( type == EventType::logout() )
 		{
@@ -600,31 +629,50 @@ void ClassroomMasterDialog::setupClassroomStatusBar()
 {
 	m_classroomStatusBar = new QFrame( this );
 	m_classroomStatusBar->setObjectName( QStringLiteral("classroomStatusBar") );
-	m_classroomStatusBar->setFixedHeight( 52 );
+	m_classroomStatusBar->setFixedHeight( 60 );
 	auto* layout = new QHBoxLayout( m_classroomStatusBar );
-	layout->setContentsMargins( 10, 2, 10, 2 );
-	layout->setSpacing( 10 );
+	layout->setContentsMargins( 10, 6, 10, 6 );
+	layout->setSpacing( 12 );
 
 	m_classroomStateLabel = new QLabel( tr( "未上课" ), m_classroomStatusBar );
-	m_classroomStateLabel->setProperty( "role", QStringLiteral("heading") );
+	m_classroomStateLabel->setObjectName( QStringLiteral("classroomStateBadge") );
+	m_classroomStateLabel->setAlignment( Qt::AlignCenter );
+	m_classroomStateLabel->setTextFormat( Qt::PlainText );
+	m_classroomStateLabel->setMinimumWidth( 96 );
+	m_classroomStateLabel->setSizePolicy( QSizePolicy::Preferred, QSizePolicy::Fixed );
+	m_classroomStateLabel->setAccessibleName( tr( "课堂状态" ) );
+
+	auto* summaryLayout = new QVBoxLayout;
+	summaryLayout->setContentsMargins( 0, 0, 0, 0 );
+	summaryLayout->setSpacing( 2 );
 	m_classroomClassLabel = new QLabel( m_classroomStatusBar );
-	m_classroomClassLabel->setProperty( "role", QStringLiteral("hint") );
+	m_classroomClassLabel->setObjectName( QStringLiteral("classroomClassLabel") );
+	m_classroomClassLabel->setTextFormat( Qt::PlainText );
+	m_classroomClassLabel->setMinimumWidth( 0 );
+	m_classroomClassLabel->setSizePolicy( QSizePolicy::Ignored, QSizePolicy::Preferred );
+	m_classroomTopicLabel = new QLabel( m_classroomStatusBar );
+	m_classroomTopicLabel->setProperty( "role", QStringLiteral("hint") );
+	m_classroomTopicLabel->setTextFormat( Qt::PlainText );
+	m_classroomTopicLabel->setMinimumWidth( 0 );
+	m_classroomTopicLabel->setSizePolicy( QSizePolicy::Ignored, QSizePolicy::Preferred );
+	m_classroomTopicLabel->setVisible( false );
+	summaryLayout->addWidget( m_classroomClassLabel );
+	summaryLayout->addWidget( m_classroomTopicLabel );
+
 	m_classroomToolsLabel = new QLabel( m_classroomStatusBar );
 	m_classroomToolsLabel->setProperty( "role", QStringLiteral("hint") );
-	for( auto* label : { m_classroomStateLabel, m_classroomClassLabel } )
-	{
-		label->setMinimumWidth( 0 );
-		label->setSizePolicy( QSizePolicy::Preferred, QSizePolicy::Preferred );
-	}
+	m_classroomToolsLabel->setTextFormat( Qt::PlainText );
+	m_classroomToolsLabel->setAlignment( Qt::AlignRight | Qt::AlignVCenter );
 	m_classroomToolsLabel->setMinimumWidth( 0 );
 	m_classroomToolsLabel->setSizePolicy( QSizePolicy::Ignored, QSizePolicy::Preferred );
 	layout->addWidget( m_classroomStateLabel );
-	layout->addWidget( m_classroomClassLabel );
-	layout->addWidget( m_classroomToolsLabel, 1 );
+	layout->addLayout( summaryLayout, 1 );
+	layout->addWidget( m_classroomToolsLabel, 2 );
 
 	m_lessonButton = new QPushButton( tr( "开始上课" ), m_classroomStatusBar );
 	m_lessonButton->setObjectName( QStringLiteral("classroomLessonButton") );
-	m_lessonButton->setProperty( "secondary", true );
+	m_lessonButton->setMinimumHeight( 38 );
+	m_lessonButton->setMinimumWidth( 112 );
 	layout->addWidget( m_lessonButton );
 	connect( m_lessonButton, &QPushButton::clicked, this, [this]() {
 		if( lessonActive() ) { endLesson(); }
@@ -746,8 +794,8 @@ void ClassroomMasterDialog::setupClassTab()
 	} );
 
 	m_rosterTable = new QTableWidget( 0, 5, page );
-	m_rosterTable->setHorizontalHeaderLabels( { tr( "Seat" ), tr( "Name" ), tr( "IP address" ),
-												tr( "Status" ), tr( "Last activity" ) } );
+	m_rosterTable->setHorizontalHeaderLabels( { tr( "座位" ), tr( "姓名" ), tr( "IP 地址" ),
+												tr( "状态" ), tr( "最近活动" ) } );
 	m_rosterTable->horizontalHeader()->setSectionResizeMode( QHeaderView::Stretch );
 	m_rosterTable->setSelectionBehavior( QAbstractItemView::SelectRows );
 	m_rosterTable->setSelectionMode( QAbstractItemView::ExtendedSelection );
@@ -1014,7 +1062,7 @@ void ClassroomMasterDialog::updateClassroomStatus()
 	const auto topic = m_lessonTopic ? m_lessonTopic->text().trimmed() : QString{};
 	if( lessonActive() )
 	{
-		m_classroomStateLabel->setText( tr( "上课中" ) + ( topic.isEmpty() ? QString{} : tr( "：%1" ).arg( topic ) ) );
+		m_classroomStateLabel->setText( tr( "上课中" ) );
 		m_classroomStateLabel->setProperty( "state", QStringLiteral("success") );
 	}
 	else
@@ -1024,17 +1072,40 @@ void ClassroomMasterDialog::updateClassroomStatus()
 	}
 	m_classroomStateLabel->style()->unpolish( m_classroomStateLabel );
 	m_classroomStateLabel->style()->polish( m_classroomStateLabel );
+	m_classroomStateLabel->setAccessibleDescription( m_classroomStateLabel->text() );
+
 	const auto classText = tr( "班级：%1" ).arg( currentClassName().isEmpty() ? tr( "未选择" ) : currentClassName() );
 	m_classroomClassLabel->setText( classText );
 	m_classroomClassLabel->setToolTip( classText );
+	if( m_classroomTopicLabel )
+	{
+		const auto topicText = topic.isEmpty() ? QString{} : tr( "课题：%1" ).arg( topic );
+		m_classroomTopicLabel->setText( topicText );
+		m_classroomTopicLabel->setToolTip( topicText );
+		m_classroomTopicLabel->setVisible( topic.isEmpty() == false );
+	}
+
 	QStringList toolNames;
 	for( const auto& tool : m_activeTools ) { toolNames.append( activeToolName( tool ) ); }
-	const auto toolsText = tr( "当前工具：%1" ).arg( toolNames.isEmpty() ? tr( "无" ) : toolNames.join( QStringLiteral("、") ) );
+	const auto fullToolsText = tr( "当前工具：%1" ).arg( toolNames.isEmpty() ? tr( "无" ) : toolNames.join( QStringLiteral("、") ) );
+	auto toolsText = fullToolsText;
+	if( toolNames.size() > 2 )
+	{
+		toolsText = tr( "课堂工具：%1、%2 等 %3 项" )
+			.arg( toolNames.at( 0 ), toolNames.at( 1 ) ).arg( toolNames.size() );
+	}
+	else if( toolNames.isEmpty() == false )
+	{
+		toolsText = tr( "课堂工具：%1" ).arg( toolNames.join( QStringLiteral("、") ) );
+	}
 	m_classroomToolsLabel->setText( toolsText );
-	m_classroomToolsLabel->setToolTip( toolsText );
+	m_classroomToolsLabel->setToolTip( fullToolsText );
 	if( m_lessonButton )
 	{
-		m_lessonButton->setText( lessonActive() ? tr( "结束上课" ) : tr( "开始上课" ) );
+		m_lessonButton->setText( lessonActive() ? tr( "结束上课…" ) : tr( "开始上课" ) );
+		m_lessonButton->setToolTip( lessonActive() ?
+			tr( "保存本节课数据并退出课堂模式；课堂工具会保留。" ) :
+			tr( "创建课次、下发课堂设置并发起全班签到。" ) );
 		m_lessonButton->setProperty( "danger", lessonActive() );
 		m_lessonButton->style()->unpolish( m_lessonButton );
 		m_lessonButton->style()->polish( m_lessonButton );
@@ -1079,7 +1150,7 @@ void ClassroomMasterDialog::persistActiveTools()
 	{
 		ClassroomScoreBook book( dataDirectory() );
 		QLockFile lock( book.filePath( currentClassName() ) + QStringLiteral(".lock") );
-		if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) && lock.tryLock( 1000 ) &&
+		if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) && lockScoreBook( lock ) &&
 			book.load( currentClassName() ) )
 		{
 			book.setActiveTools( m_currentLessonId, m_activeTools );
@@ -1164,7 +1235,7 @@ bool ClassroomMasterDialog::persistSettings()
 {
 	if( m_settings.save() == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "Could not save %1" ).arg( m_settings.filePath() ) );
+		QMessageBox::warning( this, windowTitle(), tr( "无法保存 %1" ).arg( m_settings.filePath() ) );
 		return false;
 	}
 	++m_settingsRevision;
@@ -1176,7 +1247,7 @@ bool ClassroomMasterDialog::persistSettings()
 bool ClassroomMasterDialog::persistRoster()
 {
 	if( m_roster.save() ) { return true; }
-	QMessageBox::warning( this, windowTitle(), tr( "Could not save the roster to %1" ).arg( m_roster.filePath() ) );
+	QMessageBox::warning( this, windowTitle(), tr( "无法将名单保存到 %1" ).arg( m_roster.filePath() ) );
 	return false;
 }
 
@@ -1184,7 +1255,7 @@ bool ClassroomMasterDialog::persistRoster()
 void ClassroomMasterDialog::addClass()
 {
 	bool ok = false;
-	const auto name = QInputDialog::getText( this, windowTitle(), tr( "New class name:" ), QLineEdit::Normal, {}, &ok );
+	const auto name = QInputDialog::getText( this, windowTitle(), tr( "新班级名称：" ), QLineEdit::Normal, {}, &ok );
 	if( ok == false || name.trimmed().isEmpty() ) { return; }
 	if( m_roster.findClass( name.trimmed() ) != nullptr ) { return; }
 	ClassroomClass newClass;
@@ -1217,7 +1288,7 @@ void ClassroomMasterDialog::saveRoster()
 			if( seatByIp.contains( student.ip ) )
 			{
 				QMessageBox::warning( this, windowTitle(),
-									  tr( "IP %1 is used by seat %2 and seat %3 in class %4. "
+									  tr( "IP %1 已被座位 %2 和座位 %3 在班级 %4 中占用。 "
 										  "Each student needs a different machine." )
 										  .arg( student.ip, seatByIp.value( student.ip ), student.seat,
 												currentClassName() ) );
@@ -1230,7 +1301,7 @@ void ClassroomMasterDialog::saveRoster()
 			if( seats.contains( student.seat ) )
 			{
 				QMessageBox::warning( this, windowTitle(),
-									  tr( "Seat %1 appears twice in class %2." )
+									  tr( "座位 %1 在班级 %2 中出现两次。" )
 										  .arg( student.seat, currentClassName() ) );
 				return;
 			}
@@ -1241,7 +1312,7 @@ void ClassroomMasterDialog::saveRoster()
 	item->students = students;
 	if( m_roster.save() == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "Could not save the roster to %1" ).arg( m_roster.filePath() ) );
+		QMessageBox::warning( this, windowTitle(), tr( "无法将名单保存到 %1" ).arg( m_roster.filePath() ) );
 		return;
 	}
 	pushRoster();
@@ -1258,9 +1329,9 @@ void ClassroomMasterDialog::registerComputers( const QVector<ClassroomStudent>& 
 	if( configuration.isStoreWritable() == false )
 	{
 		QMessageBox::information( this, windowTitle(),
-								  tr( "ikeback Master cannot write the global computer directory. "
-									  "Run it as administrator or use the ikeback Configurator. "
-									  "IP addresses can still be reached directly." ) );
+								  tr( "ikeback 教师端无法写入全局计算机目录。"
+									  "请以管理员身份运行，或使用 ikeback 配置程序。"
+									  "IP 地址仍可直接访问。" ) );
 		return;
 	}
 	auto objects = configuration.value( QStringLiteral("NetworkObjects"), QStringLiteral("BuiltinDirectory"),
@@ -1337,7 +1408,7 @@ void ClassroomMasterDialog::registerComputers( const QVector<ClassroomStudent>& 
 void ClassroomMasterDialog::importRoster()
 {
 	const auto fileName = QFileDialog::getOpenFileName(
-		this, tr( "Import class table" ), {},
+		this, tr( "导入班级表" ), {},
 		tr( "Tables (*.csv *.txt *.tsv);;CSV files (*.csv);;All files (*)" ) );
 	if( fileName.isEmpty() ) { return; }
 
@@ -1346,7 +1417,7 @@ void ClassroomMasterDialog::importRoster()
 	if( m_roster.importTableFile( fileName, currentClassName(), &report, &error ) == false )
 	{
 		QMessageBox::warning( this, windowTitle(),
-							  error.isEmpty() ? tr( "Nothing could be imported from that file." ) : error );
+							  error.isEmpty() ? tr( "该文件没有可导入的内容。" ) : error );
 		return;
 	}
 	if( persistRoster() == false ) { return; }
@@ -1363,11 +1434,11 @@ void ClassroomMasterDialog::importRoster()
 void ClassroomMasterDialog::importRosterPaste()
 {
 	QDialog dialog( this );
-	dialog.setWindowTitle( tr( "Paste students from Excel" ) );
+	dialog.setWindowTitle( tr( "从 Excel 粘贴学生名单" ) );
 	auto* layout = new QVBoxLayout( &dialog );
-	auto* hint = new QLabel( tr( "Select the rows in Excel/WPS and copy them (Ctrl+C), then paste here.\n"
-								 "Columns: class, seat number, student name, IP address. "
-								 "The class column is optional - without it the current class is used." ),
+	auto* hint = new QLabel( tr( "在 Excel/WPS 中选中学生行并复制（Ctrl+C），然后粘贴到这里。\n"
+								 "列顺序：班级、座位号、学生姓名、IP 地址。"
+								 "班级列可省略，省略时使用当前班级。" ),
 							 &dialog );
 	hint->setWordWrap( true );
 	layout->addWidget( hint );
@@ -1393,7 +1464,7 @@ void ClassroomMasterDialog::importRosterPaste()
 	ClassroomImportReport report;
 	if( m_roster.importTable( text, currentClassName(), &report ) == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "Nothing could be imported from the pasted text." ) );
+		QMessageBox::warning( this, windowTitle(), tr( "粘贴的文本中没有可导入的内容。" ) );
 		return;
 	}
 	if( persistRoster() == false ) { return; }
@@ -1410,7 +1481,7 @@ void ClassroomMasterDialog::importRosterPaste()
 void ClassroomMasterDialog::saveImportTemplate()
 {
 	const auto fileName = QFileDialog::getSaveFileName(
-		this, tr( "Save import template" ),
+		this, tr( "保存导入模板" ),
 		QDir( dataDirectory() ).filePath( QStringLiteral("ikeback-students-template.csv") ),
 		tr( "CSV files (*.csv)" ) );
 	if( fileName.isEmpty() ) { return; }
@@ -1418,26 +1489,26 @@ void ClassroomMasterDialog::saveImportTemplate()
 	QFile file( fileName );
 	if( file.open( QFile::WriteOnly | QFile::Truncate ) == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "Could not write %1" ).arg( fileName ) );
+		QMessageBox::warning( this, windowTitle(), tr( "无法写入 %1" ).arg( fileName ) );
 		return;
 	}
 	const auto templ = ClassroomRoster::importTemplate();
 	if( file.write( templ ) != templ.size() )
 	{
 		file.close();
-		QMessageBox::warning( this, windowTitle(), tr( "Could not write %1" ).arg( fileName ) );
+		QMessageBox::warning( this, windowTitle(), tr( "无法写入 %1" ).arg( fileName ) );
 		return;
 	}
 	file.close();
 	QMessageBox::information( this, windowTitle(),
-							  tr( "Template saved to %1. Fill it in with Excel/WPS, then use "
+							  tr( "模板已保存到 %1。请用 Excel/WPS 填写后，使用 "
 								  "\"Import table\" or \"Paste from Excel\"." ).arg( fileName ) );
 }
 
 
 void ClassroomMasterDialog::reportImport( const ClassroomImportReport& report )
 {
-	QString text = tr( "Imported %1 students into %2 classes." )
+	QString text = tr( "已导入 %1 名学生，共 %2 个班级。" )
 					   .arg( report.students ).arg( qMax( 1, report.classes ) );
 	if( report.overwritten > 0 )
 	{
@@ -1484,7 +1555,7 @@ bool ClassroomMasterDialog::upsertStudent( const QString& className, const QStri
 			if( existing.ip == ip && existing.seat != seat )
 			{
 				QMessageBox::warning( this, windowTitle(),
-									  tr( "IP %1 is already used by seat %2 (%3) in class %4." )
+									  tr( "IP %1 已被班级 %4 中座位 %2（%3）占用。" )
 										  .arg( ip, existing.seat, existing.name, className ) );
 				return false;
 			}
@@ -1511,7 +1582,7 @@ bool ClassroomMasterDialog::upsertStudent( const QString& className, const QStri
 
 void ClassroomMasterDialog::exportRoster()
 {
-	const auto fileName = QFileDialog::getSaveFileName( this, tr( "Export class roster" ),
+	const auto fileName = QFileDialog::getSaveFileName( this, tr( "导出班级名单" ),
 													   QDir( dataDirectory() ).filePath( currentClassName() + QStringLiteral(".csv") ),
 													   tr( "CSV files (*.csv)" ) );
 	if( fileName.isEmpty() ) { return; }
@@ -1582,22 +1653,34 @@ void ClassroomMasterDialog::beginLesson()
 		ClassroomScoreBook book( dataDirectory() );
 		QLockFile lock( book.filePath( currentClassName() ) + QStringLiteral( ".lock" ) );
 		if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ||
-			lock.tryLock( 1000 ) == false || book.load( currentClassName() ) == false )
+			lockScoreBook( lock ) == false )
 		{
-			QMessageBox::warning( this, windowTitle(), tr( "无法加载或锁定“%1”的积分账本。请关闭其他教师端窗口后重试。" )
-								  .arg( currentClassName() ) );
+			QMessageBox::warning( this, windowTitle(),
+				tr( "无法锁定“%1”的积分账本，可能另一个教师端窗口正在使用它。请关闭其他窗口后重试。" )
+					.arg( currentClassName() ) );
+			setToolStatus( tr( "开始上课失败：积分账本正被其他窗口占用。" ) );
+			return;
+		}
+		if( book.load( currentClassName() ) == false )
+		{
+			QMessageBox::warning( this, windowTitle(),
+				tr( "无法加载“%1”的积分账本（文件：%2）。请检查数据目录权限后重试。" )
+					.arg( currentClassName(), book.filePath( currentClassName() ) ) );
+			setToolStatus( tr( "开始上课失败：无法加载积分账本。" ) );
 			return;
 		}
 		lessonId = book.ensureLesson( QDate::currentDate(), topic );
 		if( lessonId.isEmpty() == false && book.setActiveTools( lessonId, m_activeTools ) == false )
 		{
 			QMessageBox::warning( this, windowTitle(), tr( "无法保存本节课的课堂工具状态。" ) );
+			setToolStatus( tr( "开始上课失败：无法保存课堂工具状态。" ) );
 			return;
 		}
 	}
 	if( lessonId.isEmpty() )
 	{
 		QMessageBox::warning( this, windowTitle(), tr( "无法将课次保存到积分账本。" ) );
+		setToolStatus( tr( "开始上课失败：无法创建课次。" ) );
 		return;
 	}
 	setCurrentLesson( lessonId );
@@ -1616,11 +1699,17 @@ void ClassroomMasterDialog::beginLesson()
 void ClassroomMasterDialog::endLesson()
 {
 	if( lessonActive() == false ) { return; }
+	const auto answer = QMessageBox::question( this, windowTitle(),
+		tr( "确认结束“%1”本节课吗？\n\n系统会保存本节课数据并退出课堂模式，已启用的课堂工具将保留。" )
+			.arg( currentClassName().isEmpty() ? tr( "当前班级" ) : currentClassName() ),
+		QMessageBox::Yes | QMessageBox::No, QMessageBox::No );
+	if( answer != QMessageBox::Yes ) { return; }
 	{
 		ClassroomScoreBook book( dataDirectory() );
 		QLockFile lock( book.filePath( currentClassName() ) + QStringLiteral( ".lock" ) );
 		if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ||
-			lock.tryLock( 1000 ) == false || book.load( currentClassName() ) == false ||
+			lockScoreBook( lock ) == false ||
+			book.load( currentClassName() ) == false ||
 			book.setActiveTools( m_currentLessonId, m_activeTools ) == false ||
 			book.finishLesson( m_currentLessonId ) == false )
 		{
@@ -1671,7 +1760,7 @@ void ClassroomMasterDialog::generateKey()
 	if( m_bridge ) { m_bridge->setSettings( settingsJson() ); }
 	refreshStatus();
 	pushKey();
-	appendTeacherEvent( EventType::lock(), tr( "new mobile bridge key generated" ) );
+	appendTeacherEvent( EventType::lock(), tr( "已生成新的手机桥密钥" ) );
 }
 
 
@@ -1687,6 +1776,7 @@ void ClassroomMasterDialog::synchronizeSettings( bool force )
 	message.addArgument( Argument::SettingsJson,
 						 QString::fromUtf8( QJsonDocument( settingsForStudents() ).toJson( QJsonDocument::Compact ) ) );
 	message.addArgument( Argument::Revision, m_settingsRevision );
+	message.addArgument( Argument::Enabled, lessonActive() );
 	for( const auto& controlInterface : controlInterfaces() )
 	{
 		if( controlInterface.isNull() || controlInterface->state() != ComputerControlInterface::State::Connected )
@@ -1715,12 +1805,17 @@ void ClassroomMasterDialog::pushRoster()
 
 void ClassroomMasterDialog::pushKey()
 {
-	// Kept as a heartbeat, but the wire now carries a boolean only. A student
-	// machine must never see the key that authorises the mobile bridge.
+	// Kept as a heartbeat: lesson state plus the roster needed for sign-in
+	// validation. A student machine must never see the actual session key.
 	auto message = Classroom::message( Command::SetSessionKey );
 	message.addArgument( Argument::KeyConfigured, sessionKey().isEmpty() == false )
 		 .addArgument( Argument::Enabled, lessonActive() )
 		 .addArgument( Argument::SessionId, currentSessionId() );
+	// A restarted student worker boots without the roster; piggyback it on the
+	// heartbeat so sign-in validation works again within one tick.
+	message.addArgument( Argument::RosterJson, m_roster.toJson() )
+		 .addArgument( Argument::ClassName, currentClassName() )
+		 .addArgument( Argument::IdentityEpoch, m_classIdentityEpoch );
 	sendToAll( message );
 }
 
@@ -1734,16 +1829,16 @@ void ClassroomMasterDialog::pushIdentity( const QString& ip, const QString& seat
 	message.addArgument( Argument::SessionId, currentSessionId() )
 		 .addArgument( Argument::IdentityEpoch, m_classIdentityEpoch );
 	sendToIp( ip, message );
-	appendTeacherEvent( EventType::assign(), tr( "teacher signed in %1 at %2" ).arg( name, ip ), ip, seat, name );
+	appendTeacherEvent( EventType::assign(), tr( "教师为学生 %1 签到（%2）" ).arg( name, ip ), ip, seat, name );
 }
 
 
 void ClassroomMasterDialog::pushLogout( const QString& ip )
 {
 	auto message = Classroom::message( Command::ForceLogout );
-	message.addArgument( Argument::Reason, tr( "signed out by the teacher" ) );
+	message.addArgument( Argument::Reason, tr( "已被教师签退" ) );
 	sendToIp( ip, message );
-	appendTeacherEvent( EventType::logout(), tr( "teacher signed out the student" ), ip );
+	appendTeacherEvent( EventType::logout(), tr( "教师签退了学生" ), ip );
 }
 
 
@@ -1812,7 +1907,7 @@ void ClassroomMasterDialog::quickLoginByIp()
 	const auto name = m_quickName->text().trimmed();
 	if( ip.isEmpty() || seat.isEmpty() || name.isEmpty() )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "Please enter the IP address, seat number and student name." ) );
+		QMessageBox::warning( this, windowTitle(), tr( "请填写 IP 地址、座位号和学生姓名。" ) );
 		return;
 	}
 
@@ -1881,7 +1976,7 @@ void ClassroomMasterDialog::forceLogout()
 	const auto ips = selectedIps();
 	if( ips.isEmpty() )
 	{
-		QMessageBox::information( this, windowTitle(), tr( "Please select a student row first." ) );
+		QMessageBox::information( this, windowTitle(), tr( "请先选择一名学生。" ) );
 		return;
 	}
 	pushLogout( ips.first() );
@@ -1894,7 +1989,7 @@ void ClassroomMasterDialog::switchStudent()
 	const auto ips = selectedIps();
 	if( ips.isEmpty() )
 	{
-		QMessageBox::information( this, windowTitle(), tr( "Please select a student row first." ) );
+		QMessageBox::information( this, windowTitle(), tr( "请先选择一名学生。" ) );
 		return;
 	}
 	const auto* item = m_roster.findClass( currentClassName() );
@@ -1906,7 +2001,7 @@ void ClassroomMasterDialog::switchStudent()
 		choices.append( QStringLiteral("%1 %2").arg( student.seat, student.name ) );
 	}
 	bool ok = false;
-	const auto choice = QInputDialog::getItem( this, windowTitle(), tr( "New student:" ), choices, 0, false, &ok );
+	const auto choice = QInputDialog::getItem( this, windowTitle(), tr( "新学生：" ), choices, 0, false, &ok );
 	if( ok == false ) { return; }
 	const auto parts = choice.split( QLatin1Char(' '), Qt::SkipEmptyParts );
 	if( parts.size() < 2 ) { return; }
@@ -1917,7 +2012,7 @@ void ClassroomMasterDialog::switchStudent()
 	message.addArgument( Argument::NewStudent, parts.value( 1 ) );
 	message.addArgument( Argument::SessionId, currentSessionId() );
 	sendToIp( ips.first(), message );
-	appendTeacherEvent( EventType::switchUser(), tr( "teacher switched the student to %1" ).arg( choice ),
+	appendTeacherEvent( EventType::switchUser(), tr( "教师将学生切换为 %1" ).arg( choice ),
 						ips.first(), parts.value( 0 ), parts.value( 1 ) );
 	refreshStatus();
 }
@@ -1929,7 +2024,7 @@ void ClassroomMasterDialog::lockAll( bool locked )
 	message.addArgument( Argument::Enabled, locked );
 	sendToAll( message );
 	appendTeacherEvent( locked ? EventType::lock() : EventType::unlock(),
-						locked ? tr( "all clients locked" ) : tr( "all clients unlocked" ) );
+						locked ? tr( "已锁定全部学生" ) : tr( "已解锁全部学生" ) );
 }
 
 
@@ -1950,8 +2045,8 @@ void ClassroomMasterDialog::toggleAi( bool enabled )
 	auto message = Classroom::message( Command::ToggleAi );
 	message.addArgument( Argument::Enabled, enabled );
 	sendToAll( message );
-	appendTeacherEvent( EventType::connection(), enabled ? tr( "AI enabled for all clients" )
-														: tr( "AI disabled for all clients" ) );
+	appendTeacherEvent( EventType::connection(), enabled ? tr( "已为全部学生启用 AI" )
+														: tr( "已为全部学生停用 AI" ) );
 }
 
 
@@ -1970,19 +2065,19 @@ void ClassroomMasterDialog::setupLogTab()
 	m_logScope = new QComboBox( page );
 	m_logScope->addItems( { QStringLiteral("teacher"), QStringLiteral("client") } );
 	m_logMachine = new QComboBox( page );
-	m_logMachine->addItem( tr( "All computers" ) );
+	m_logMachine->addItem( tr( "全部电脑" ) );
 	m_logType = new QComboBox( page );
-	m_logType->addItems( { tr( "All" ), QStringLiteral("login"), QStringLiteral("logout"), QStringLiteral("switch"),
+	m_logType->addItems( { tr( "全部" ), QStringLiteral("login"), QStringLiteral("logout"), QStringLiteral("switch"),
 							   QStringLiteral("app"), QStringLiteral("window"), QStringLiteral("web"), QStringLiteral("ai"),
 							   QStringLiteral("shop"), QStringLiteral("auction"), QStringLiteral("key-failed"),
 							   QStringLiteral("quit-attempt"), QStringLiteral("lock") } );
 	m_logKeyword = new QLineEdit( page );
-	m_logKeyword->setPlaceholderText( tr( "Keyword" ) );
-	filterRow->addWidget( new QLabel( tr( "From:" ), page ) );
+	m_logKeyword->setPlaceholderText( tr( "关键词" ) );
+	filterRow->addWidget( new QLabel( tr( "从：" ), page ) );
 	filterRow->addWidget( m_logFrom );
-	filterRow->addWidget( new QLabel( tr( "To:" ), page ) );
+	filterRow->addWidget( new QLabel( tr( "到：" ), page ) );
 	filterRow->addWidget( m_logTo );
-	filterRow->addWidget( new QLabel( tr( "Source:" ), page ) );
+	filterRow->addWidget( new QLabel( tr( "来源：" ), page ) );
 	filterRow->addWidget( m_logScope );
 	filterRow->addWidget( m_logMachine, 1 );
 	filterRow->addWidget( m_logType );
@@ -1990,10 +2085,10 @@ void ClassroomMasterDialog::setupLogTab()
 	layout->addLayout( filterRow );
 
 	auto* buttonRow = new QHBoxLayout;
-	auto* refreshButton = new QPushButton( tr( "Refresh" ), page );
-	auto* openButton = new QPushButton( tr( "Open per-machine logs" ), page );
-	auto* exportButton = new QPushButton( tr( "Export CSV" ), page );
-	auto* purgeButton = new QPushButton( tr( "Purge expired" ), page );
+	auto* refreshButton = new QPushButton( tr( "刷新" ), page );
+	auto* openButton = new QPushButton( tr( "打开分机日志" ), page );
+	auto* exportButton = new QPushButton( tr( "导出 CSV" ), page );
+	auto* purgeButton = new QPushButton( tr( "清理过期" ), page );
 	buttonRow->addWidget( refreshButton );
 	buttonRow->addWidget( openButton );
 	buttonRow->addWidget( exportButton );
@@ -2009,9 +2104,9 @@ void ClassroomMasterDialog::setupLogTab()
 	connect( m_logKeyword, &QLineEdit::returnPressed, this, [this]() { refreshLogs(); } );
 
 	m_logTable = new QTableWidget( 0, 10, page );
-	m_logTable->setHorizontalHeaderLabels( { tr( "Time" ), tr( "Class" ), tr( "Seat" ), tr( "Student" ),
-											 tr( "Host" ), tr( "IP" ), tr( "Type" ), tr( "Interest" ),
-											 tr( "Application" ), tr( "Detail" ) } );
+	m_logTable->setHorizontalHeaderLabels( { tr( "时间" ), tr( "班级" ), tr( "座位" ), tr( "学生" ),
+											 tr( "主机" ), tr( "IP" ), tr( "类型" ), tr( "兴趣" ),
+											 tr( "应用" ), tr( "详情" ) } );
 	m_logTable->horizontalHeader()->setSectionResizeMode( QHeaderView::ResizeToContents );
 	m_logTable->horizontalHeader()->setStretchLastSection( true );
 	m_logTable->setSelectionBehavior( QAbstractItemView::SelectRows );
@@ -2028,7 +2123,7 @@ void ClassroomMasterDialog::refreshMachines()
 	const QSignalBlocker blocker( m_logMachine );
 	const auto previous = m_logMachine->currentText();
 	m_logMachine->clear();
-	m_logMachine->addItem( tr( "All computers" ) );
+	m_logMachine->addItem( tr( "全部电脑" ) );
 	ClassroomLogStore store( dataDirectory(), m_logScope->currentText() );
 	m_logMachine->addItems( store.machines() );
 	if( previous.isEmpty() == false ) { m_logMachine->setCurrentText( previous ); }
@@ -2099,7 +2194,7 @@ void ClassroomMasterDialog::openLogFolder()
 
 void ClassroomMasterDialog::exportLogs()
 {
-	const auto fileName = QFileDialog::getSaveFileName( this, tr( "Export activity logs" ),
+	const auto fileName = QFileDialog::getSaveFileName( this, tr( "导出活动日志" ),
 													   QDir( dataDirectory() ).filePath( QStringLiteral("activity.csv") ),
 													   tr( "CSV files (*.csv)" ) );
 	if( fileName.isEmpty() ) { return; }
@@ -2125,9 +2220,8 @@ void ClassroomMasterDialog::setupAnalysisTab()
 	auto* page = new QWidget( m_tabs );
 	auto* layout = new QVBoxLayout( page );
 
-	m_analysisHint = new QLabel( tr( "Profiles are computed from all lessons in the selected date range. "
-									 "Recent behaviour is weighted more heavily so the suggested layer changes "
-									 "dynamically over multiple lessons." ), page );
+	m_analysisHint = new QLabel( tr( "画像依据所选日期范围内的全部课次计算。"
+									 "越近的行为权重越高，因此建议层次会随多节课动态变化。" ), page );
 	m_analysisHint->setWordWrap( true );
 	layout->addWidget( m_analysisHint );
 
@@ -2135,11 +2229,11 @@ void ClassroomMasterDialog::setupAnalysisTab()
 	m_halfLife = new QSpinBox( page );
 	m_halfLife->setRange( 1, 365 );
 	m_halfLife->setValue( 30 );
-	m_halfLife->setSuffix( tr( " days" ) );
-	auto* refreshButton = new QPushButton( tr( "Refresh analysis" ), page );
-	auto* editButton = new QPushButton( tr( "Edit interest keywords" ), page );
-	auto* exportButton = new QPushButton( tr( "Export CSV" ), page );
-	controls->addWidget( new QLabel( tr( "Half-life:" ), page ) );
+	m_halfLife->setSuffix( tr( " 天" ) );
+	auto* refreshButton = new QPushButton( tr( "刷新分析" ), page );
+	auto* editButton = new QPushButton( tr( "编辑兴趣关键词" ), page );
+	auto* exportButton = new QPushButton( tr( "导出 CSV" ), page );
+	controls->addWidget( new QLabel( tr( "半衰期：" ), page ) );
 	controls->addWidget( m_halfLife );
 	controls->addWidget( refreshButton );
 	controls->addWidget( editButton );
@@ -2152,9 +2246,9 @@ void ClassroomMasterDialog::setupAnalysisTab()
 	connect( exportButton, &QPushButton::clicked, this, [this]() { exportAnalysis(); } );
 
 	m_analysisTable = new QTableWidget( 0, 9, page );
-	m_analysisTable->setHorizontalHeaderLabels( { tr( "Class" ), tr( "Seat" ), tr( "Student" ), tr( "Lessons" ),
-												 tr( "Events" ), tr( "Leading interest" ), tr( "Interest mix" ),
-												 tr( "Suggested layer" ), tr( "Trend" ) } );
+	m_analysisTable->setHorizontalHeaderLabels( { tr( "班级" ), tr( "座位" ), tr( "学生" ), tr( "课次" ),
+												 tr( "事件" ), tr( "主要兴趣" ), tr( "兴趣构成" ),
+												 tr( "建议层次" ), tr( "趋势" ) } );
 	m_analysisTable->horizontalHeader()->setSectionResizeMode( QHeaderView::ResizeToContents );
 	m_analysisTable->horizontalHeader()->setStretchLastSection( true );
 	m_analysisTable->setEditTriggers( QAbstractItemView::NoEditTriggers );
@@ -2195,7 +2289,7 @@ void ClassroomMasterDialog::refreshAnalysis()
 
 		const QStringList values{ profile.className, profile.seat, profile.student,
 								  QString::number( profile.sessions ), QString::number( profile.events ),
-								  profile.topCategory.isEmpty() ? tr( "insufficient data" ) : profile.topCategory,
+								  profile.topCategory.isEmpty() ? tr( "数据不足" ) : profile.topCategory,
 								  mix.join( QStringLiteral(", ") ), profile.suggestion,
 								  QStringLiteral("%1%").arg( profile.trend, 0, 'f', 0 ) };
 		for( int column = 0; column < values.size(); ++column )
@@ -2209,7 +2303,7 @@ void ClassroomMasterDialog::refreshAnalysis()
 void ClassroomMasterDialog::editCategories()
 {
 	QDialog dialog( this );
-	dialog.setWindowTitle( tr( "Interest keywords" ) );
+	dialog.setWindowTitle( tr( "兴趣关键词" ) );
 	dialog.resize( 640, 480 );
 	auto* editor = new QPlainTextEdit( &dialog );
 	const auto current = settingsJson().value( QStringLiteral("interestCategories") ).toString();
@@ -2225,7 +2319,7 @@ void ClassroomMasterDialog::editCategories()
 	const auto text = editor->toPlainText();
 	if( QJsonDocument::fromJson( text.toUtf8() ).isArray() == false )
 	{
-		QMessageBox::warning( this, windowTitle(), tr( "The keyword configuration must be a valid JSON array." ) );
+		QMessageBox::warning( this, windowTitle(), tr( "关键词配置必须是合法的 JSON 数组。" ) );
 		return;
 	}
 	auto object = m_settings.object();
@@ -2239,7 +2333,7 @@ void ClassroomMasterDialog::editCategories()
 
 void ClassroomMasterDialog::exportAnalysis()
 {
-	const auto fileName = QFileDialog::getSaveFileName( this, tr( "Export interest profiles" ),
+	const auto fileName = QFileDialog::getSaveFileName( this, tr( "导出兴趣画像" ),
 													   QDir( dataDirectory() ).filePath( QStringLiteral("profiles.csv") ),
 													   tr( "CSV files (*.csv)" ) );
 	if( fileName.isEmpty() ) { return; }
@@ -2257,8 +2351,8 @@ void ClassroomMasterDialog::exportAnalysis()
 	}
 	QString error;
 	if( ClassroomLogStore::exportProfilesCsv( fileName,
-			{ tr( "Class" ), tr( "Seat" ), tr( "Student" ), tr( "Lessons" ), tr( "Events" ),
-			  tr( "Leading interest" ), tr( "Interest mix" ), tr( "Suggested layer" ), tr( "Trend" ) },
+			{ tr( "班级" ), tr( "座位" ), tr( "学生" ), tr( "课次" ), tr( "事件" ),
+			  tr( "主要兴趣" ), tr( "兴趣构成" ), tr( "建议层次" ), tr( "趋势" ) },
 			rows, &error ) == false )
 	{
 		QMessageBox::warning( this, windowTitle(), error );
@@ -2271,7 +2365,7 @@ void ClassroomMasterDialog::setupAiTab()
 	auto* page = new QWidget( m_tabs );
 	auto* layout = new QVBoxLayout( page );
 	auto* form = new QFormLayout;
-	m_aiEnabled = new QCheckBox( tr( "Enable AI assistant on student computers" ), page );
+	m_aiEnabled = new QCheckBox( tr( "在学生电脑上启用 AI 助手" ), page );
 	m_aiEndpoint = new QLineEdit( page );
 	m_aiEndpoint->setPlaceholderText( tr( "http://127.0.0.1:11434/v1/chat/completions" ) );
 	m_aiApiKey = new QLineEdit( page );
@@ -2283,22 +2377,22 @@ void ClassroomMasterDialog::setupAiTab()
 	m_aiTimeout->setRange( 5, 600 );
 	m_aiTimeout->setSuffix( tr( " s" ) );
 	form->addRow( m_aiEnabled );
-	form->addRow( tr( "Local or network API endpoint:" ), m_aiEndpoint );
-	form->addRow( tr( "API key (optional):" ), m_aiApiKey );
-	form->addRow( tr( "Model:" ), m_aiModel );
-	form->addRow( tr( "System prompt:" ), m_aiSystemPrompt );
-	form->addRow( tr( "Request timeout:" ), m_aiTimeout );
+	form->addRow( tr( "本地或网络 API 地址：" ), m_aiEndpoint );
+	form->addRow( tr( "API 密钥（可选）：" ), m_aiApiKey );
+	form->addRow( tr( "模型：" ), m_aiModel );
+	form->addRow( tr( "系统提示词：" ), m_aiSystemPrompt );
+	form->addRow( tr( "请求超时：" ), m_aiTimeout );
 	layout->addLayout( form );
 
 	auto* buttons = new QHBoxLayout;
 	auto* saveButton = new QPushButton( tr( "保存并下发到学生机" ), page );
-	auto* testButton = new QPushButton( tr( "Test connection" ), page );
+	auto* testButton = new QPushButton( tr( "测试连接" ), page );
 	buttons->addWidget( saveButton );
 	buttons->addWidget( testButton );
 	buttons->addStretch( 1 );
 	layout->addLayout( buttons );
 
-	m_aiTestResult = new QLabel( tr( "Not tested yet." ), page );
+	m_aiTestResult = new QLabel( tr( "尚未测试。" ), page );
 	m_aiTestResult->setWordWrap( true );
 	layout->addWidget( m_aiTestResult );
 	layout->addStretch( 1 );
@@ -2315,11 +2409,11 @@ void ClassroomMasterDialog::setupMonitorTab()
 	auto* page = new QWidget( m_tabs );
 	auto* layout = new QVBoxLayout( page );
 	auto* form = new QFormLayout;
-	m_monitoringEnabled = new QCheckBox( tr( "Record application, window title and browsing behaviour" ), page );
-	m_captureWindowTitle = new QCheckBox( tr( "Record active window titles" ), page );
-	m_captureProcess = new QCheckBox( tr( "Record active process names" ), page );
-	m_exitProtection = new QCheckBox( tr( "Prevent students from exiting the client" ), page );
-	m_allowSelfLogin = new QCheckBox( tr( "Students may sign in themselves (seat + name)" ), page );
+	m_monitoringEnabled = new QCheckBox( tr( "记录应用、窗口标题与浏览行为" ), page );
+	m_captureWindowTitle = new QCheckBox( tr( "记录活动窗口标题" ), page );
+	m_captureProcess = new QCheckBox( tr( "记录活动进程名" ), page );
+	m_exitProtection = new QCheckBox( tr( "禁止学生退出客户端" ), page );
+	m_allowSelfLogin = new QCheckBox( tr( "允许学生自助签到（座位 + 姓名）" ), page );
 	m_exitAdminUsername = new QLineEdit( page );
 	m_adminKey = new QLineEdit( page );
 	m_adminKey->setEchoMode( QLineEdit::Password );
@@ -2333,19 +2427,19 @@ void ClassroomMasterDialog::setupMonitorTab()
 	form->addRow( m_monitoringEnabled );
 	form->addRow( m_captureWindowTitle );
 	form->addRow( m_captureProcess );
-	form->addRow( tr( "Sampling interval:" ), m_captureInterval );
+	form->addRow( tr( "采样间隔：" ), m_captureInterval );
 	form->addRow( m_exitProtection );
-	form->addRow( tr( "Administrator account:" ), m_exitAdminUsername );
+	form->addRow( tr( "管理员账号：" ), m_exitAdminUsername );
 	form->addRow( tr( "超级管理员密钥:" ), m_adminKey );
 	form->addRow( m_allowSelfLogin );
-	form->addRow( tr( "Log retention:" ), m_retentionDays );
+	form->addRow( tr( "日志保留：" ), m_retentionDays );
 	layout->addLayout( form );
 
 	auto* buttons = new QHBoxLayout;
 	auto* saveButton = new QPushButton( tr( "保存并下发到学生机" ), page );
-	auto* keyButton = new QPushButton( tr( "Generate new mobile bridge key" ), page );
-	auto* rosterButton = new QPushButton( tr( "Push roster" ), page );
-	auto* openButton = new QPushButton( tr( "Open data directory" ), page );
+	auto* keyButton = new QPushButton( tr( "生成新的手机桥密钥" ), page );
+	auto* rosterButton = new QPushButton( tr( "推送名单" ), page );
+	auto* openButton = new QPushButton( tr( "打开数据目录" ), page );
 	buttons->addWidget( saveButton );
 	buttons->addWidget( keyButton );
 	buttons->addWidget( rosterButton );
@@ -2433,7 +2527,7 @@ void ClassroomMasterDialog::testAiConnection()
 	settings.systemPrompt = m_aiSystemPrompt->toPlainText();
 	settings.timeout = m_aiTimeout->value();
 	m_testAiClient->setSettings( settings );
-	m_aiTestResult->setText( tr( "Testing..." ) );
+	m_aiTestResult->setText( tr( "正在测试…" ) );
 	m_testAiClient->testConnection();
 }
 
@@ -2556,22 +2650,21 @@ void ClassroomMasterDialog::runConnectivityCheck()
 	}
 
 	const auto serverPort = IkebackCore::config().ikebackServerPort() + int( IkebackCore::sessionId() );
-	m_connectivityLabel->setText( tr( "Checking 127.0.0.1:%1 ..." ).arg( serverPort ) );
+	m_connectivityLabel->setText( tr( "正在检测 127.0.0.1:%1…" ).arg( serverPort ) );
 
 	const auto report = [this, serverPort]( bool serverReachable )
 	{
 		QStringList lines;
 		if( serverReachable )
 		{
-			lines << tr( "This computer: ikeback Server is reachable on 127.0.0.1:%1 - the red icon should "
-						 "switch to green within a few seconds." ).arg( serverPort );
+			lines << tr( "本机：127.0.0.1:%1 上的 ikeback 服务可达——红色图标应"
+						 "在几秒内变为绿色。" ).arg( serverPort );
 		}
 		else
 		{
-			lines << tr( "This computer: NOTHING is listening on 127.0.0.1:%1. The ikeback service/server is not "
-						 "running, which is exactly why this computer shows the red icon and cannot be controlled. "
-						 "Press \"Restart ikeback service\"; if it still fails, read install.log in the ikeback "
-						 "install directory." ).arg( serverPort );
+			lines << tr( "本机：127.0.0.1:%1 上没有任何程序在监听。ikeback 服务未"
+						 "运行，这正是本机显示红色图标且无法被控制的原因。请点击“重启 ikeback 服务”；"
+						 "若仍失败，请查看 ikeback 安装目录下的 install.log。" ).arg( serverPort );
 		}
 
 		if( m_bridge != nullptr )
@@ -2579,18 +2672,18 @@ void ClassroomMasterDialog::runConnectivityCheck()
 			lines << m_bridge->status();
 			if( m_bridge->isRunning() )
 			{
-				lines << tr( "Phone: enter IP %1 and port %2 (same Wi-Fi/LAN, no client isolation)." )
+				lines << tr( "手机端：输入 IP %1、端口 %2（同一 Wi-Fi/局域网，无客户端隔离）。" )
 						 .arg( m_teacherIp != nullptr ? m_teacherIp->text().trimmed() : QString{},
 							   QString::number( m_bridgePort != nullptr ? m_bridgePort->value() : defaultBridgePort() ) );
 			}
 			else
 			{
-				lines << tr( "Mobile bridge is not running: tick \"Start mobile bridge\" and press \"Sync now\"." );
+				lines << tr( "手机桥未运行：勾选“启动手机桥”并点击“立即同步”。" );
 			}
 		}
 
-		lines << tr( "If OTHER computers cannot connect: allow ikeback in Windows Firewall for the private "
-					 "network, and make sure teacher and students are on the same subnet." );
+		lines << tr( "如果其它电脑连不上：请在 Windows 防火墙的专用网络中放行 ikeback，"
+					 "并确保教师机与学生机在同一网段。" );
 
 		m_connectivityLabel->setText( lines.join( QLatin1Char('\n') ) );
 	};
@@ -2625,21 +2718,21 @@ void ClassroomMasterDialog::restartService()
 	if( QFileInfo::exists( cli ) == false )
 	{
 		QMessageBox::warning( this, windowTitle(),
-							  tr( "ikeback-wcli.exe was not found next to the Master. "
-								  "Please reinstall ikeback." ) );
+							  tr( "未找到 ikeback-wcli.exe（应在教师端程序旁）。"
+								  "请重新安装 ikeback。" ) );
 		return;
 	}
 
 	if( QProcess::startDetached( cli, { QStringLiteral("service"), QStringLiteral("restart") } ) == false )
 	{
 		QMessageBox::warning( this, windowTitle(),
-							  tr( "The service could not be restarted. Run ikeback Master as administrator, "
-								  "or restart the computer." ) );
+							  tr( "服务无法重启。请以管理员身份运行 ikeback 教师端，"
+								  "或重启电脑。" ) );
 		return;
 	}
 
 	QMessageBox::information( this, windowTitle(),
-							  tr( "Restart requested. Wait a few seconds, then press \"Check connection\" again." ) );
+							  tr( "已请求重启。请稍候几秒，再点击“检测连接”。" ) );
 }
 
 
@@ -3197,8 +3290,8 @@ void ClassroomMasterDialog::syncNow()
 		if( m_bridge->isRunning() ) { m_bridge->stop(); }
 		if( m_systemStatus != nullptr )
 		{
-			m_systemStatus->setText( tr( "Mobile bridge is switched off. Tick \"Start mobile bridge\" "
-										 "to let phones connect." ) );
+			m_systemStatus->setText( tr( "手机桥已关闭。勾选“启动手机桥”"
+										 "以允许手机连接。" ) );
 		}
 		return;
 	}
@@ -3221,9 +3314,9 @@ void ClassroomMasterDialog::syncNow()
 		if( m_bridge->start( port, address ) == false )
 		{
 			QMessageBox::warning( this, windowTitle(),
-								  tr( "The mobile bridge could not be started on %1:%2. Pick another "
-									  "adapter or port, and allow ikeback in the firewall." )
-									  .arg( address.isNull() ? tr( "this computer" ) : address.toString() )
+								  tr( "手机桥无法在 %1:%2 上启动。请选择其他"
+									  "网卡或端口，并在防火墙中放行 ikeback。" )
+									  .arg( address.isNull() ? tr( "本机" ) : address.toString() )
 									  .arg( port ) );
 		}
 	}
@@ -3396,8 +3489,8 @@ void ClassroomMasterDialog::setClientProtection( bool enabled )
 		? tr( "正在为 %1 台学生机开启退出与卸载保护，等待执行回执…" ).arg( targets.size() )
 		: tr( "正在为 %1 台学生机解除退出与卸载保护，等待执行回执…" ).arg( targets.size() ) );
 	appendTeacherEvent( EventType::protection(),
-		enabled ? tr( "Protection requested for %1 students" ).arg( targets.size() )
-			   : tr( "Protection release requested for %1 students" ).arg( targets.size() ) );
+		enabled ? tr( "已请求为 %1 名学生开启保护" ).arg( targets.size() )
+			   : tr( "已请求为 %1 名学生解除保护" ).arg( targets.size() ) );
 	QTimer::singleShot( 20000, this, [this, operationId]() {
 		finishProtectionRequest( operationId, true );
 	} );
@@ -3482,7 +3575,7 @@ void ClassroomMasterDialog::setUwfFilter( bool enabled )
 		tr( "已向 %1 台学生机下发启用 UWF，重启后生效。" ).arg( toolTargets().size() ) :
 		tr( "已向 %1 台学生机下发禁用 UWF，可以安装软件。" ).arg( toolTargets().size() ) );
 	appendTeacherEvent( EventType::uwf(),
-						enabled ? tr( "UWF restore enabled" ) : tr( "UWF restore disabled" ) );
+						enabled ? tr( "UWF 恢复已启用" ) : tr( "UWF 恢复已停用" ) );
 }
 
 
@@ -3524,8 +3617,8 @@ void ClassroomMasterDialog::setInternetBlock( bool blocked )
 		? tr( "正在禁用 %1 台学生机的外网，等待防火墙执行回执…" ).arg( targets.size() )
 		: tr( "正在恢复 %1 台学生机的外网，等待防火墙执行回执…" ).arg( targets.size() ) );
 	appendTeacherEvent( EventType::internet(),
-		blocked ? tr( "Internet block requested for %1 students" ).arg( targets.size() )
-			   : tr( "Internet unblock requested for %1 students" ).arg( targets.size() ) );
+		blocked ? tr( "已请求阻断 %1 名学生的上网" ).arg( targets.size() )
+			   : tr( "已请求恢复 %1 名学生的上网" ).arg( targets.size() ) );
 	QTimer::singleShot( 100000, this, [this, operationId]() {
 		finishInternetBlockRequest( operationId, true );
 	} );
@@ -3652,6 +3745,12 @@ void ClassroomMasterDialog::scoreWholeClass( int delta, const QString& reason )
 {
 	const auto* item = m_roster.findClass( currentClassName() );
 	if( item == nullptr || m_scorePanel == nullptr ) { return; }
+	if( m_scorePanel->classReady() == false )
+	{
+		QMessageBox::warning( this, windowTitle(),
+			tr( "积分账本暂不可用（可能未成功加载或正被其他窗口占用）。请打开“积分与报表”页面确认账本正常后重试。" ) );
+		return;
+	}
 
 	const auto deltaText = delta > 0 ? QStringLiteral("+%1").arg( delta ) : QString::number( delta );
 	const auto base = tr( "全班 %1" ).arg( deltaText );
@@ -3683,8 +3782,9 @@ void ClassroomMasterDialog::scoreWholeClass( int delta, const QString& reason )
 	if( failedSeats.isEmpty() == false )
 	{
 		QMessageBox::warning( this, windowTitle(),
-							  tr( "Some class scores could not be saved. Successful seats were kept; "
-								  "failed seats were: %1" ).arg( failedSeats.join( QStringLiteral(", ") ) ) );
+							  tr( "部分学生的积分未能保存：已保存 %1 名，失败 %2 名（%3）。请检查积分账本是否被占用。" )
+								  .arg( saved ).arg( failedSeats.size() )
+								  .arg( failedSeats.join( QStringLiteral(", ") ) ) );
 	}
 }
 
@@ -3969,7 +4069,7 @@ void ClassroomMasterDialog::refreshLessonRecords()
 	const auto events = m_store.load( QDate::currentDate(), QDate::currentDate() );
 	if( events.isEmpty() == false )
 	{
-		text += tr( "What happened today (recent activity):\n" );
+		text += tr( "今日动态（最近活动）：\n" );
 		const int first = qMax( 0, int( events.size() ) - 12 );
 		for( int index = int( events.size() ) - 1; index >= first; --index )
 		{
@@ -3980,21 +4080,21 @@ void ClassroomMasterDialog::refreshLessonRecords()
 						.arg( event.detail );
 		}
 	}
-	if( text.isEmpty() ) { text = tr( "No lesson records yet. Start a new lesson or score a student on the Score & reports tab." ); }
+	if( text.isEmpty() ) { text = tr( "暂无课次记录。开始上课或在“积分与报表”页给学生加分后，这里会显示记录。" ); }
 	m_lessonRecords->setPlainText( text );
 
 	if( m_timetableSummary != nullptr )
 	{
 		QFile file( timetableFilePath() );
-		QString summary = tr( "Timetable not uploaded by the phone yet." );
+		QString summary = tr( "手机端尚未上传课表。" );
 		if( file.open( QFile::ReadOnly ) )
 		{
 			const auto document = QJsonDocument::fromJson( file.readAll() ).object();
 			file.close();
 			if( document.isEmpty() == false )
 			{
-				summary = tr( "Timetable: %1 - %2 periods - %3 courses - stored locally and on the teacher machine" )
-							  .arg( document.value( QStringLiteral("name") ).toString( tr( "(unnamed)" ) ) )
+				summary = tr( "课表：%1 - %2 节课 - %3 门课程 - 已保存在本机与教师机" )
+							  .arg( document.value( QStringLiteral("name") ).toString( tr( "（未命名）" ) ) )
 							  .arg( int( document.value( QStringLiteral("periods") ).toArray().size() ) )
 							  .arg( int( document.value( QStringLiteral("courses") ).toArray().size() ) );
 			}
@@ -4011,14 +4111,14 @@ void ClassroomMasterDialog::setupTimetableTab()
 
 	auto* timetableCard = new QWidget( page );
 	auto* timetableLayout = new QVBoxLayout( timetableCard );
-	timetableLayout->addWidget( new QLabel( tr( "Timetable (shared with the phone)" ), timetableCard ) );
-	m_timetableSummary = new QLabel( tr( "Timetable not uploaded by the phone yet." ), timetableCard );
+	timetableLayout->addWidget( new QLabel( tr( "课表（与手机端共享）" ), timetableCard ) );
+	m_timetableSummary = new QLabel( tr( "手机端尚未上传课表。" ), timetableCard );
 	m_timetableSummary->setWordWrap( true );
 	timetableLayout->addWidget( m_timetableSummary );
 
 	auto* timetableRow = new QHBoxLayout;
-	auto* importTimetable = new QPushButton( tr( "Import timetable JSON" ), timetableCard );
-	auto* exportTimetable = new QPushButton( tr( "Export timetable JSON" ), timetableCard );
+	auto* importTimetable = new QPushButton( tr( "导入课表 JSON" ), timetableCard );
+	auto* exportTimetable = new QPushButton( tr( "导出课表 JSON" ), timetableCard );
 	timetableRow->addWidget( importTimetable );
 	timetableRow->addWidget( exportTimetable );
 	timetableRow->addStretch( 1 );
@@ -4029,31 +4129,31 @@ void ClassroomMasterDialog::setupTimetableTab()
 		QSaveFile file( path );
 		if( file.open( QIODevice::WriteOnly ) == false )
 		{
-			QMessageBox::warning( this, windowTitle(), tr( "Could not save %1: %2" )
+			QMessageBox::warning( this, windowTitle(), tr( "无法保存 %1：%2" )
 								  .arg( path, file.errorString() ) );
 			return false;
 		}
 		if( file.write( bytes ) != bytes.size() )
 		{
 			file.cancelWriting();
-			QMessageBox::warning( this, windowTitle(), tr( "Could not write %1: %2" )
+			QMessageBox::warning( this, windowTitle(), tr( "无法写入 %1：%2" )
 								  .arg( path, file.errorString() ) );
 			return false;
 		}
 		if( file.commit() ) { return true; }
-		QMessageBox::warning( this, windowTitle(), tr( "Could not save %1: %2" )
+		QMessageBox::warning( this, windowTitle(), tr( "无法保存 %1：%2" )
 							  .arg( path, file.errorString() ) );
 		return false;
 	};
 
 	connect( importTimetable, &QPushButton::clicked, this, [this, writeAtomically]() {
-		const auto path = QFileDialog::getOpenFileName( this, tr( "Import timetable JSON" ),
+		const auto path = QFileDialog::getOpenFileName( this, tr( "导入课表 JSON" ),
 													   QString{}, tr( "JSON (*.json);;All files (*)" ) );
 		if( path.isEmpty() ) { return; }
 		QFile source( path );
 		if( source.open( QFile::ReadOnly ) == false )
 		{
-			QMessageBox::warning( this, windowTitle(), tr( "Could not open %1: %2" )
+			QMessageBox::warning( this, windowTitle(), tr( "无法打开 %1：%2" )
 								  .arg( path, source.errorString() ) );
 			return;
 		}
@@ -4063,7 +4163,7 @@ void ClassroomMasterDialog::setupTimetableTab()
 		source.close();
 		if( readError != QFile::NoError )
 		{
-			QMessageBox::warning( this, windowTitle(), tr( "Could not read %1: %2" )
+			QMessageBox::warning( this, windowTitle(), tr( "无法读取 %1：%2" )
 								  .arg( path, readErrorString ) );
 			return;
 		}
@@ -4075,7 +4175,7 @@ void ClassroomMasterDialog::setupTimetableTab()
 		}
 		if( QDir().mkpath( dataDirectory() ) == false )
 		{
-			QMessageBox::warning( this, windowTitle(), tr( "Could not create the data directory: %1" )
+			QMessageBox::warning( this, windowTitle(), tr( "无法创建数据目录：%1" )
 								  .arg( dataDirectory() ) );
 			return;
 		}
@@ -4083,14 +4183,14 @@ void ClassroomMasterDialog::setupTimetableTab()
 		refreshLessonRecords();
 	} );
 	connect( exportTimetable, &QPushButton::clicked, this, [this, writeAtomically]() {
-		const auto path = QFileDialog::getSaveFileName( this, tr( "Export timetable JSON" ),
+		const auto path = QFileDialog::getSaveFileName( this, tr( "导出课表 JSON" ),
 													   QStringLiteral("ikeback-timetable.json"),
 													   tr( "JSON (*.json);;All files (*)" ) );
 		if( path.isEmpty() ) { return; }
 		QFile source( timetableFilePath() );
 		if( source.open( QFile::ReadOnly ) == false )
 		{
-			QMessageBox::warning( this, windowTitle(), tr( "Could not open %1: %2" )
+			QMessageBox::warning( this, windowTitle(), tr( "无法打开 %1：%2" )
 								  .arg( source.fileName(), source.errorString() ) );
 			return;
 		}
@@ -4100,7 +4200,7 @@ void ClassroomMasterDialog::setupTimetableTab()
 		source.close();
 		if( readError != QFile::NoError )
 		{
-			QMessageBox::warning( this, windowTitle(), tr( "Could not read %1: %2" )
+			QMessageBox::warning( this, windowTitle(), tr( "无法读取 %1：%2" )
 								  .arg( source.fileName(), readErrorString ) );
 			return;
 		}
@@ -4110,18 +4210,19 @@ void ClassroomMasterDialog::setupTimetableTab()
 	// Per-lesson scoring, bound to the lesson topic the teacher types here.
 	auto* lessonCard = new QWidget( page );
 	auto* lessonLayout = new QVBoxLayout( lessonCard );
-	lessonLayout->addWidget( new QLabel( tr( "This lesson" ), lessonCard ) );
+	lessonLayout->addWidget( new QLabel( tr( "本节课" ), lessonCard ) );
 	auto* topicRow = new QHBoxLayout;
-	topicRow->addWidget( new QLabel( tr( "Lesson content:" ), lessonCard ) );
+	topicRow->addWidget( new QLabel( tr( "课次内容：" ), lessonCard ) );
 	m_lessonTopic = new QLineEdit( lessonCard );
-	m_lessonTopic->setPlaceholderText( tr( "What was taught in this lesson" ) );
+	m_lessonTopic->setPlaceholderText( tr( "本节课讲了什么" ) );
+	connect( m_lessonTopic, &QLineEdit::textChanged, this, [this]() { updateClassroomStatus(); } );
 	topicRow->addWidget( m_lessonTopic, 1 );
-	auto* saveTopic = new QPushButton( tr( "Save lesson topic" ), lessonCard );
+	auto* saveTopic = new QPushButton( tr( "保存课次主题" ), lessonCard );
 	topicRow->addWidget( saveTopic );
 	lessonLayout->addLayout( topicRow );
 
 	auto* scoreRow = new QHBoxLayout;
-	scoreRow->addWidget( new QLabel( tr( "Whole class performance:" ), lessonCard ) );
+	scoreRow->addWidget( new QLabel( tr( "全班表现：" ), lessonCard ) );
 	const QVector<int> deltas{ 5, 1, -1, -5 };
 	for( const auto delta : deltas )
 	{
@@ -4135,10 +4236,10 @@ void ClassroomMasterDialog::setupTimetableTab()
 				ClassroomScoreBook book( dataDirectory() );
 				QLockFile lock( book.filePath( currentClassName() ) + QStringLiteral( ".lock" ) );
 				if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ||
-					lock.tryLock( 1000 ) == false || book.load( currentClassName() ) == false ||
+					lockScoreBook( lock ) == false || book.load( currentClassName() ) == false ||
 					book.ensureLesson( QDate::currentDate(), topic ).isEmpty() )
 				{
-					QMessageBox::warning( this, windowTitle(), tr( "Could not save the lesson topic." ) );
+					QMessageBox::warning( this, windowTitle(), tr( "无法保存本节课主题。" ) );
 					return;
 				}
 				lock.unlock();
@@ -4153,22 +4254,22 @@ void ClassroomMasterDialog::setupTimetableTab()
 		ClassroomScoreBook book( dataDirectory() );
 		QLockFile lock( book.filePath( currentClassName() ) + QStringLiteral( ".lock" ) );
 		if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ||
-			lock.tryLock( 1000 ) == false || book.load( currentClassName() ) == false ||
+			lockScoreBook( lock ) == false || book.load( currentClassName() ) == false ||
 			book.ensureLesson( QDate::currentDate(), m_lessonTopic->text().trimmed() ).isEmpty() )
 		{
-			QMessageBox::warning( this, windowTitle(), tr( "Could not save the lesson topic." ) );
+			QMessageBox::warning( this, windowTitle(), tr( "无法保存本节课主题。" ) );
 			return;
 		}
-		appendTeacherEvent( EventType::score(), tr( "Lesson topic: %1" ).arg( m_lessonTopic->text().trimmed() ) );
+		appendTeacherEvent( EventType::score(), tr( "课次主题：%1" ).arg( m_lessonTopic->text().trimmed() ) );
 		refreshLessonRecords();
 	} );
 
-	lessonLayout->addWidget( new QLabel( tr( "Class lesson records" ), lessonCard ) );
+	lessonLayout->addWidget( new QLabel( tr( "课次记录" ), lessonCard ) );
 	m_lessonRecords = new QPlainTextEdit( lessonCard );
 	m_lessonRecords->setReadOnly( true );
 	m_lessonRecords->setMinimumHeight( 220 );
 	lessonLayout->addWidget( m_lessonRecords, 1 );
-	auto* refreshRecords = new QPushButton( tr( "Refresh records" ), lessonCard );
+	auto* refreshRecords = new QPushButton( tr( "刷新记录" ), lessonCard );
 	connect( refreshRecords, &QPushButton::clicked, this, &ClassroomMasterDialog::refreshLessonRecords );
 	lessonLayout->addWidget( refreshRecords );
 	layout->addWidget( lessonCard, 1 );
@@ -4218,11 +4319,11 @@ void ClassroomMasterDialog::setupToolsTab()
 
 	auto* scopeRow = new QHBoxLayout;
 	m_toolScope = new QComboBox( page );
-	m_toolScope->addItem( tr( "All students" ) );
-	m_toolScope->addItem( tr( "Selected students (roster table)" ) );
-	m_toolsStatus = new QLabel( tr( "Ready." ), page );
+	m_toolScope->addItem( tr( "全部学生" ) );
+	m_toolScope->addItem( tr( "选中的学生（名单表格）" ) );
+	m_toolsStatus = new QLabel( tr( "就绪。" ), page );
 	m_toolsStatus->setWordWrap( true );
-	scopeRow->addWidget( new QLabel( tr( "Scope:" ), page ) );
+	scopeRow->addWidget( new QLabel( tr( "范围：" ), page ) );
 	scopeRow->addWidget( m_toolScope );
 	scopeRow->addWidget( m_toolsStatus, 1 );
 	layout->addLayout( scopeRow );
@@ -4328,45 +4429,45 @@ void ClassroomMasterDialog::setupToolsTab()
 				FeatureProviderInterface::Operation::Start, {}, targets );
 		}
 		setToolStatus( watchAndDo ?
-			tr( "Watch & do started (window demo, students keep keyboard/mouse, screens stay visible)." ) :
-			tr( "Broadcast started (USB input disabled, screens stay visible)." ) );
+			tr( "观演模式已开始（窗口演示，学生保留键盘鼠标，屏幕可见）。" ) :
+			tr( "屏幕广播已开始（已禁用 USB 输入，屏幕可见）。" ) );
 		appendTeacherEvent( EventType::demo(),
-							watchAndDo ? tr( "watch-and-do started" ) : tr( "broadcast started" ) );
+							watchAndDo ? tr( "观演模式已开始" ) : tr( "屏幕广播已开始" ) );
 		return true;
 	};
 
-	group( tr( "Broadcast" ), QStringLiteral(":/core/media-playback-start.png"), {
-		{ QStringLiteral("broadcast.all"), tr( "Broadcast all" ),
+	group( tr( "屏幕广播" ), QStringLiteral(":/core/media-playback-start.png"), {
+		{ QStringLiteral("broadcast.all"), tr( "全员广播" ),
 		  [broadcast]() { broadcast( false, false ); } },
-		{ QStringLiteral("broadcast.selected"), tr( "Broadcast selected" ),
+		{ QStringLiteral("broadcast.selected"), tr( "选中学生广播" ),
 		  [broadcast]() { broadcast( true, false ); } },
-		{ QStringLiteral("broadcast.watch"), tr( "Watch & do" ),
+		{ QStringLiteral("broadcast.watch"), tr( "观演模式" ),
 		  [broadcast]() { broadcast( false, true ); } },
-		{ QStringLiteral("broadcast.stop"), tr( "Stop broadcast" ),
+		{ QStringLiteral("broadcast.stop"), tr( "停止屏幕广播" ),
 		  [this, runFeature, feature, demoFullUid, demoWindowUid, usbUid]() {
 			runFeature( demoFullUid, false, true );
 			runFeature( demoWindowUid, false, true );
 			feature( usbUid, false, true );
-			setToolStatus( tr( "Broadcast stopped, USB input restored." ) );
+			setToolStatus( tr( "屏幕广播已停止，USB 输入已恢复。" ) );
 		} } } );
 
-	group( tr( "Client protection" ), QStringLiteral(":/core/icon22.png"), {
-		{ QStringLiteral("protection.on"), tr( "Enable" ), [this]() { setClientProtection( true ); } },
-		{ QStringLiteral("protection.off"), tr( "Disable" ), [this]() { setClientProtection( false ); } },
+	group( tr( "客户端保护" ), QStringLiteral(":/core/icon22.png"), {
+		{ QStringLiteral("protection.on"), tr( "开启" ), [this]() { setClientProtection( true ); } },
+		{ QStringLiteral("protection.off"), tr( "关闭" ), [this]() { setClientProtection( false ); } },
 		// Single tool-bar button: each click flips the current state.
 		{ QStringLiteral("protection.toggle"), tr( "保护" ), [this]() {
 			setClientProtection( m_protectionOn == false );
 		} } } );
 
-	group( tr( "UWF restore" ), QStringLiteral(":/core/document-save.png"), {
-		{ QStringLiteral("uwf.on"), tr( "Enable UWF" ), [this]() { setUwfFilter( true ); } },
-		{ QStringLiteral("uwf.off"), tr( "Disable UWF" ), [this]() { setUwfFilter( false ); } },
-		{ QStringLiteral("uwf.query"), tr( "Query UWF" ), [this]() {
+	group( tr( "UWF 恢复" ), QStringLiteral(":/core/document-save.png"), {
+		{ QStringLiteral("uwf.on"), tr( "开启写入保护" ), [this]() { setUwfFilter( true ); } },
+		{ QStringLiteral("uwf.off"), tr( "关闭写入保护" ), [this]() { setUwfFilter( false ); } },
+		{ QStringLiteral("uwf.query"), tr( "查询 UWF" ), [this]() {
 			sendToTargets( Classroom::message( Command::UwfQuery ) );
 			QTimer::singleShot( 2000, this, [this]() { refreshUwfStatus(); refreshSeatGrid(); } );
-			setToolStatus( tr( "UWF query sent; results appear in the seat list view and activity log." ) );
+			setToolStatus( tr( "已发送 UWF 查询；结果将显示在座位列表和活动日志中。" ) );
 		} },
-		{ QStringLiteral("uwf.restart"), tr( "Restart students" ), [this]() {
+		{ QStringLiteral("uwf.restart"), tr( "重启学生机" ), [this]() {
 			sendToTargets( Classroom::message( Command::UwfRestart ) );
 			setToolStatus( tr( "重启命令已下发。" ) );
 		} },
@@ -4383,10 +4484,10 @@ void ClassroomMasterDialog::setupToolsTab()
 			setInternetBlock( false );
 		} } } );
 
-	input( tr( "Silence page text:" ), m_toolSilence,
-		   tr( "Text shown on every student screen, e.g. Please read page 42" ) );
+	input( tr( "肃静页文字：" ), m_toolSilence,
+		   tr( "显示在每个学生屏幕上的文字，例如：请阅读第 42 页" ) );
 	m_toolSilence->setText( settingsJson().value( SettingKey::silencePageText() ).toString() );
-	group( tr( "Silence page" ), QStringLiteral(":/core/document-edit.png"), {
+	group( tr( "肃静页" ), QStringLiteral(":/core/document-edit.png"), {
 		{ QStringLiteral("silence.show"), tr( "显示" ), [this, send]() {
 			m_silenceShown = true;
 			auto object = settingsJson();
@@ -4395,7 +4496,7 @@ void ClassroomMasterDialog::setupToolsTab()
 			persistSettings();
 			if( m_silenceText ) { m_silenceText->setText( m_toolSilence->text() ); }
 			send( Command::ShowSilencePage, true, m_toolSilence->text() );
-			setToolStatus( tr( "Silence page shown and text saved." ) );
+			setToolStatus( tr( "肃静页已显示，文字已保存。" ) );
 		} },
 		{ QStringLiteral("silence.hide"), tr( "隐藏" ),
 		  [this, send]() { m_silenceShown = false; send( Command::HideSilencePage, false ); } },
@@ -4415,12 +4516,12 @@ void ClassroomMasterDialog::setupToolsTab()
 			}
 		} } } );
 
-	input( tr( "Blocked apps (fuzzy):" ), m_toolAppRules,
-		   tr( "Comma or newline separated, e.g. game, steam, notepad" ) );
-	group( tr( "App block" ), QStringLiteral(":/core/edit-delete.png"), {
-		{ QStringLiteral("appblock.apply"), tr( "Apply rules" ),
+	input( tr( "禁用应用（模糊）：" ), m_toolAppRules,
+		   tr( "用逗号或换行分隔，例如：game、steam、notepad" ) );
+	group( tr( "应用管控" ), QStringLiteral(":/core/edit-delete.png"), {
+		{ QStringLiteral("appblock.apply"), tr( "应用规则" ),
 		  [this]() { applyFuzzyRules( SettingKey::blockedApps(), m_toolAppRules->text() ); } },
-		{ QStringLiteral("appblock.clear"), tr( "Clear" ), [this]() {
+		{ QStringLiteral("appblock.clear"), tr( "清除" ), [this]() {
 			m_toolAppRules->clear();
 			applyFuzzyRules( SettingKey::blockedApps(), {} );
 		} },
@@ -4428,12 +4529,12 @@ void ClassroomMasterDialog::setupToolsTab()
 			showKeywordDialog( false );
 		} } } );
 
-	input( tr( "Blocked sites (fuzzy):" ), m_toolWebRules,
-		   tr( "Comma or newline separated, e.g. douyin, bilibili, game" ) );
-	group( tr( "Site block" ), QStringLiteral(":/core/edit-delete.png"), {
-		{ QStringLiteral("webblock.apply"), tr( "Apply rules" ),
+	input( tr( "禁用网址（模糊）：" ), m_toolWebRules,
+		   tr( "用逗号或换行分隔，例如：douyin、bilibili、game" ) );
+	group( tr( "网址管控" ), QStringLiteral(":/core/edit-delete.png"), {
+		{ QStringLiteral("webblock.apply"), tr( "应用规则" ),
 		  [this]() { applyFuzzyRules( SettingKey::blockedWebsites(), m_toolWebRules->text() ); } },
-		{ QStringLiteral("webblock.clear"), tr( "Clear" ), [this]() {
+		{ QStringLiteral("webblock.clear"), tr( "清除" ), [this]() {
 			m_toolWebRules->clear();
 			applyFuzzyRules( SettingKey::blockedWebsites(), {} );
 		} },
@@ -4441,8 +4542,8 @@ void ClassroomMasterDialog::setupToolsTab()
 			showKeywordDialog( true );
 		} } } );
 
-	input( tr( "Software path:" ), m_toolSoftware, tr( "Full path of the program on the student machine" ) );
-	input( tr( "Website URL:" ), m_toolWebsite, tr( "https://..." ) );
+	input( tr( "软件路径：" ), m_toolSoftware, tr( "学生机上程序的完整路径" ) );
+	input( tr( "网址：" ), m_toolWebsite, tr( "https://..." ) );
 	group( tr( "在学生机打开" ), QStringLiteral(":/core/document-open.png"), {
 		{ QStringLiteral("open.software"), tr( "打开程序" ),
 		  [this]() { openOnTargets( false, m_toolSoftware->text() ); } },
@@ -4463,12 +4564,12 @@ void ClassroomMasterDialog::setupToolsTab()
 
 	// Check-in has its own button on the Ikeback tool bar, so it is deliberately
 	// not repeated inside this menu.
-	group( tr( "Other" ), QStringLiteral(":/core/icon22.png"), {
+	group( tr( "其他" ), QStringLiteral(":/core/icon22.png"), {
 		{ QStringLiteral("other.mute"), tr( "全部静音" ), [this, send]() { m_muted = true; send( Command::SetMute, true ); } },
 		{ QStringLiteral("other.unmute"), tr( "全部取消静音" ), [this, send]() { m_muted = false; send( Command::SetMute, false ); } },
-		{ QStringLiteral("other.lock"), tr( "Lock all" ), [this]() { lockAll( true ); } },
-		{ QStringLiteral("other.unlock"), tr( "Unlock all" ), [this]() { lockAll( false ); } },
-		{ QStringLiteral("other.refresh"), tr( "Refresh" ),
+		{ QStringLiteral("other.lock"), tr( "全部锁定" ), [this]() { lockAll( true ); } },
+		{ QStringLiteral("other.unlock"), tr( "全部解锁" ), [this]() { lockAll( false ); } },
+		{ QStringLiteral("other.refresh"), tr( "刷新" ),
 		  [this]() { refreshStatus(); refreshMachines(); } },
 		{ QStringLiteral("mute.toggle"), tr( "静音" ), [this, send]() {
 			m_muted = !m_muted;
@@ -4603,35 +4704,45 @@ bool ClassroomMasterDialog::runQuickTool( const QString& id, const ComputerContr
 
 void ClassroomMasterDialog::setupSeatTab()
 {
-	auto* page = new QWidget( m_tabs );
+	m_seatPage = new QWidget( m_tabs );
+	auto* page = m_seatPage;
 	auto* layout = new QVBoxLayout( page );
 	layout->setContentsMargins( 8, 8, 8, 8 );
 	layout->setSpacing( 8 );
 
-	auto* classRow = new QHBoxLayout;
-	classRow->addWidget( new QLabel( tr( "当前班级" ), page ) );
-	m_seatClassCombo = new QComboBox( page );
+	auto* contextBar = new QFrame( m_seatPage );
+	contextBar->setObjectName( QStringLiteral("classroomContextBar") );
+	auto* classRow = new QHBoxLayout( contextBar );
+	classRow->setContentsMargins( 10, 6, 10, 6 );
+	classRow->setSpacing( 8 );
+	auto* classLabel = new QLabel( tr( "当前班级" ), contextBar );
+	classLabel->setProperty( "role", QStringLiteral("heading") );
+	m_seatClassCombo = new QComboBox( contextBar );
+	m_seatClassCombo->setObjectName( QStringLiteral("classroomClassSelector") );
 	m_seatClassCombo->addItem( m_classComboPlaceholder );
+	classRow->addWidget( classLabel );
 	classRow->addWidget( m_seatClassCombo, 1 );
-	classRow->addStretch( 1 );
-	layout->addLayout( classRow );
+	layout->addWidget( contextBar );
 	connect( m_seatClassCombo, &QComboBox::currentTextChanged, this, [this]( const QString& className ) {
 		if( m_updatingClassCombos == false ) { switchClass( className ); }
 	} );
 
-	auto* toolbar = new QGridLayout;
-	toolbar->setContentsMargins( 0, 0, 0, 0 );
-	toolbar->setHorizontalSpacing( 8 );
-	toolbar->setVerticalSpacing( 8 );
-	layout->addLayout( toolbar );
-	const auto addAction = [page, toolbar]( int, int, const QString& text,
+	auto* actionsTitle = new QLabel( tr( "课堂操作" ), m_seatPage );
+	actionsTitle->setProperty( "role", QStringLiteral("heading") );
+	layout->addWidget( actionsTitle );
+	m_seatToolbar = new QGridLayout;
+	m_seatToolbar->setContentsMargins( 0, 0, 0, 0 );
+	m_seatToolbar->setHorizontalSpacing( 8 );
+	m_seatToolbar->setVerticalSpacing( 8 );
+	layout->addLayout( m_seatToolbar );
+	const auto addAction = [this, page = m_seatPage]( int, int, const QString& text,
 		const std::function<void()>& run, bool primary = false ) {
 		auto* button = new QPushButton( text, page );
 		button->setObjectName( QStringLiteral("classroomQuickAction") );
 		button->setProperty( "secondary", !primary );
 		button->setMinimumWidth( 96 );
 		QObject::connect( button, &QPushButton::clicked, button, run );
-		toolbar->addWidget( button, toolbar->count() / 6, toolbar->count() % 6 );
+		m_seatQuickActions.append( button );
 		return button;
 	};
 	const auto quick = [this]( const QString& id ) {
@@ -4639,9 +4750,10 @@ void ClassroomMasterDialog::setupSeatTab()
 	};
 
 	auto* checkInButton = addAction( 0, 0, tr( "点名" ),
-		[this]() { startCheckInFromToolBar(); } );
-	Q_UNUSED(checkInButton)
+		[this]() { startCheckInFromToolBar(); }, true );
+	checkInButton->setToolTip( tr( "发起全班签到，学生在客户端填写姓名后确认。" ) );
 	auto* broadcastButton = addAction( 0, 2, tr( "屏幕广播" ), []() {} );
+	broadcastButton->setToolTip( tr( "向全班广播教师屏幕；广播过程中再次点击即可停止。" ) );
 	QObject::connect( broadcastButton, &QPushButton::clicked, broadcastButton,
 		[this, quick, broadcastButton]() {
 			const auto broadcasting = m_activeTools.contains( QStringLiteral("broadcast.all") );
@@ -4651,6 +4763,7 @@ void ClassroomMasterDialog::setupSeatTab()
 			}
 		} );
 	auto* lockButton = addAction( 0, 3, tr( "锁屏" ), []() {} );
+	lockButton->setToolTip( tr( "锁定全班学生屏幕；再次点击可解锁。" ) );
 	QObject::connect( lockButton, &QPushButton::clicked, lockButton,
 		[this, quick, lockButton]() mutable {
 			const auto locked = m_activeTools.contains( QStringLiteral("other.lock") ) == false;
@@ -4659,40 +4772,51 @@ void ClassroomMasterDialog::setupSeatTab()
 				lockButton->setText( locked ? tr( "解锁" ) : tr( "锁屏" ) );
 			}
 		} );
-	addAction( 0, 4, tr( "全班 +1" ), [this]() { scoreWholeClass( 1 ); } );
+	auto* wholeClassScoreButton = addAction( 0, 4, tr( "全班 +1" ), [this]() { scoreWholeClass( 1 ); } );
+	wholeClassScoreButton->setToolTip( tr( "为全班学生增加 1 分，并记录本次加分原因。" ) );
 
 	m_protectionQuickButton = addAction( 1, 0, m_protectionOn ? tr( "解除保护" ) : tr( "保护" ), []() {} );
+	m_protectionQuickButton->setToolTip( tr( "切换学生端退出保护状态。" ) );
 	QObject::connect( m_protectionQuickButton, &QPushButton::clicked, m_protectionQuickButton, [this, quick]() {
 		quick( m_protectionOn ? QStringLiteral("protection.off") : QStringLiteral("protection.on") );
 		refreshQuickToggles();
 	} );
 	m_gatewayQuickButton = addAction( 1, 1, m_gatewayBlocked ? tr( "允许上网" ) : tr( "禁止上网" ), []() {} );
+	m_gatewayQuickButton->setToolTip( tr( "切换全班学生的网络访问状态。" ) );
 	QObject::connect( m_gatewayQuickButton, &QPushButton::clicked, m_gatewayQuickButton, [this, quick]() {
 		quick( m_gatewayBlocked ? QStringLiteral("gateway.enable") : QStringLiteral("gateway.disable") );
 		refreshQuickToggles();
 	} );
 	auto* silenceButton = addAction( 1, 2, tr( "肃静页" ), []() {} );
+	silenceButton->setToolTip( tr( "在学生端显示或关闭肃静提示页。" ) );
 	QObject::connect( silenceButton, &QPushButton::clicked, silenceButton, [this, quick, silenceButton]() {
 		quick( m_silenceShown ? QStringLiteral("silence.hide") : QStringLiteral("silence.toggle") );
 		silenceButton->setText( m_silenceShown ? tr( "关闭肃静" ) : tr( "肃静页" ) );
 	} );
 	auto* muteButton = addAction( 1, 3, tr( "静音" ), []() {} );
+	muteButton->setToolTip( tr( "静音或恢复全班学生设备音量。" ) );
 	QObject::connect( muteButton, &QPushButton::clicked, muteButton, [this, quick, muteButton]() {
 		quick( m_muted ? QStringLiteral("other.unmute") : QStringLiteral("other.mute") );
 		muteButton->setText( m_muted ? tr( "取消静音" ) : tr( "静音" ) );
 	} );
 	auto* clearButton = addAction( 1, 4, tr( "清空签到" ), [this]() {
+		const auto answer = QMessageBox::question( this, windowTitle(),
+			tr( "确认清空本次签到记录吗？此操作不会删除学生名册。" ),
+			QMessageBox::Yes | QMessageBox::No, QMessageBox::No );
+		if( answer != QMessageBox::Yes ) { return; }
 		m_checkInNames.clear();
 		m_checkInTimes.clear();
 		m_checkInStarted = {};
 		refreshCheckIn();
 	} );
-	Q_UNUSED(clearButton)
+	clearButton->setToolTip( tr( "清空本次签到结果，保留班级名册。" ) );
 
 	m_checkInSummary = new QLabel( tr( "尚未开始签到。" ), page );
+	m_checkInSummary->setObjectName( QStringLiteral("classroomCheckInSummary") );
 	m_checkInSummary->setWordWrap( true );
-	m_checkInSummary->setProperty( "role", QStringLiteral("hint") );
+	m_checkInSummary->setTextFormat( Qt::PlainText );
 	layout->addWidget( m_checkInSummary );
+	updateSeatToolbarLayout();
 
 	m_seatGrid = new ClassroomSeatGrid( m_roster );
 	m_seatGrid->setClassName( currentClassName() );
@@ -4780,6 +4904,24 @@ void ClassroomMasterDialog::setupSeatTab()
 }
 
 
+void ClassroomMasterDialog::updateSeatToolbarLayout()
+{
+	if( m_seatToolbar == nullptr ) { return; }
+	const auto width = m_seatPage ? m_seatPage->width() : 0;
+	const int columns = width >= 720 ? 6 : ( width >= 480 ? 3 : 2 );
+	for( int index = 0; index < m_seatQuickActions.size(); ++index )
+	{
+		auto* button = m_seatQuickActions.at( index );
+		m_seatToolbar->removeWidget( button );
+		m_seatToolbar->addWidget( button, index / columns, index % columns );
+	}
+	for( int column = 0; column < 6; ++column )
+	{
+		m_seatToolbar->setColumnStretch( column, column < columns ? 1 : 0 );
+	}
+}
+
+
 void ClassroomMasterDialog::refreshSeatGrid()
 {
 	if( m_seatGrid == nullptr ) { return; }
@@ -4861,7 +5003,7 @@ void ClassroomMasterDialog::recordCheckIn( const QString& className, const QStri
 		ClassroomScoreBook book( dataDirectory() );
 		QLockFile lock( book.filePath( currentClassName() ) + QStringLiteral( ".lock" ) );
 		if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ||
-			lock.tryLock( 1000 ) == false || book.load( currentClassName() ) == false )
+			lockScoreBook( lock ) == false || book.load( currentClassName() ) == false )
 		{
 			QMessageBox::warning( this, windowTitle(), tr( "无法加载或锁定“%1”的积分账本。请关闭其他教师端窗口后重试。" )
 								  .arg( currentClassName() ) );
@@ -4902,7 +5044,7 @@ void ClassroomMasterDialog::refreshCheckIn()
 	QLockFile lock( book.filePath( currentClassName() ) + QStringLiteral( ".lock" ) );
 	if( m_currentLessonId.isEmpty() == false &&
 		( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ||
-		  lock.tryLock( 1000 ) == false || book.load( currentClassName() ) == false ) )
+		  lockScoreBook( lock ) == false || book.load( currentClassName() ) == false ) )
 	{
 		QMessageBox::warning( this, windowTitle(), tr( "无法加载或锁定“%1”的积分账本。请关闭其他教师端窗口后重试。" )
 							  .arg( currentClassName() ) );
@@ -5004,7 +5146,7 @@ void ClassroomMasterDialog::refreshCheckIn()
 			ClassroomScoreBook freshBook( dataDirectory() );
 			QLockFile lock( freshBook.filePath( className ) + QStringLiteral( ".lock" ) );
 			if( QDir().mkpath( QFileInfo( lock.fileName() ).absolutePath() ) == false ||
-				lock.tryLock( 1000 ) == false || freshBook.load( className ) == false )
+				lockScoreBook( lock ) == false || freshBook.load( className ) == false )
 			{
 				QMessageBox::warning( this, windowTitle(), tr( "无法加载或锁定“%1”的积分账本。请关闭其他教师端窗口后重试。" )
 									  .arg( className ) );
@@ -5048,7 +5190,7 @@ void ClassroomMasterDialog::setupSystemTab()
 	auto* page = new QWidget( m_tabs );
 	auto* layout = new QVBoxLayout( page );
 
-	m_systemStatus = new QLabel( tr( "Ready." ), page );
+	m_systemStatus = new QLabel( tr( "就绪。" ), page );
 	m_systemStatus->setWordWrap( true );
 	layout->addWidget( m_systemStatus );
 
@@ -5080,36 +5222,34 @@ void ClassroomMasterDialog::setupSystemTab()
 				 m_teacherIp->setText( m_teacherIpPicker->itemText( index ) );
 				 syncNow();
 			 } );
-	m_teacherIp->setPlaceholderText( tr( "Teacher IP kept reachable while Internet is blocked" ) );
-	m_teacherIp->setToolTip( tr( "The address the phone must use. Pick the network adapter that is on the "
-								 "same Wi-Fi/LAN as the phones." ) );
+	m_teacherIp->setPlaceholderText( tr( "断网时保持教师机 IP 可达" ) );
+	m_teacherIp->setToolTip( tr( "手机端要使用的地址。请选择与手机处于同一 Wi-Fi/局域网的网卡地址。" ) );
 	m_packagePath = new QLineEdit( page );
-	m_packagePath->setPlaceholderText( tr( "Installer path on the teacher machine" ) );
+	m_packagePath->setPlaceholderText( tr( "教师机上的安装包路径" ) );
 	m_silenceText = new QLineEdit( page );
 	m_silenceText->setText( settingsJson().value( SettingKey::silencePageText() ).toString() );
-	m_bridgeEnabled = new QCheckBox( tr( "Start mobile bridge" ), page );
+	m_bridgeEnabled = new QCheckBox( tr( "启动手机桥" ), page );
 	// The bridge is what makes the phone work at all, so it starts by default.
 	m_bridgeEnabled->setChecked( settingsJson().value( SettingKey::bridgeEnabled() ).toBool( true ) );
 	m_bridgePort = new QSpinBox( page );
 	m_bridgePort->setRange( 1024, 65535 );
 	m_bridgePort->setValue( settingsJson().value( SettingKey::bridgePort() ).toInt( defaultBridgePort() ) );
-	form->addRow( tr( "Teacher IP:" ), m_teacherIp );
-	form->addRow( tr( "Adapter:" ), m_teacherIpPicker );
-	form->addRow( tr( "Installer:" ), m_packagePath );
-	form->addRow( tr( "Silence page:" ), m_silenceText );
+	form->addRow( tr( "教师机 IP：" ), m_teacherIp );
+	form->addRow( tr( "网卡：" ), m_teacherIpPicker );
+	form->addRow( tr( "安装包：" ), m_packagePath );
+	form->addRow( tr( "肃静页：" ), m_silenceText );
 	form->addRow( m_bridgeEnabled );
-	form->addRow( tr( "Bridge port:" ), m_bridgePort );
+	form->addRow( tr( "桥端口：" ), m_bridgePort );
 	layout->addLayout( form );
 
 	// ---------------------------------------------------------- connectivity
 	auto* checkRow = new QHBoxLayout;
 	m_connectivityLabel = new QLabel( page );
 	m_connectivityLabel->setWordWrap( true );
-	m_connectivityLabel->setText( tr( "Not checked yet." ) );
-	auto* checkButton = new QPushButton( tr( "Check connection" ), page );
-	auto* restartButton = new QPushButton( tr( "Restart ikeback service" ), page );
-	restartButton->setToolTip( tr( "Use this when this computer shows a red icon and students cannot be "
-								   "reached. Needs administrator rights." ) );
+	m_connectivityLabel->setText( tr( "尚未检测。" ) );
+	auto* checkButton = new QPushButton( tr( "检测连接" ), page );
+	auto* restartButton = new QPushButton( tr( "重启 ikeback 服务" ), page );
+	restartButton->setToolTip( tr( "本机显示红色图标或无法联系学生时使用。需要管理员权限。" ) );
 	checkRow->addWidget( checkButton );
 	checkRow->addWidget( restartButton );
 	checkRow->addWidget( m_connectivityLabel, 1 );
@@ -5150,67 +5290,67 @@ void ClassroomMasterDialog::setupSystemTab()
 		else { IkebackCore::featureManager().stopFeature( m_master, item, controlInterfaces() ); }
 	};
 
-	addRow( tr( "Audio:" ), {
-		{ tr( "Mute" ), [send]() { send( Command::SetMute, true ); } },
-		{ tr( "Unmute" ), [send]() { send( Command::SetMute, false ); } } } );
-	addRow( tr( "Internet:" ), {
-		{ tr( "Block" ), [this]() { setInternetBlock( true ); } },
-		{ tr( "Allow" ), [this]() { setInternetBlock( false ); } } } );
-	addRow( tr( "USB input:" ), {
-		{ tr( "Block" ), [feature]() { feature( QStringLiteral("e4a77879-e544-4fec-bc18-e534f33b934c"), true ); } },
-		{ tr( "Restore" ), [feature]() { feature( QStringLiteral("e4a77879-e544-4fec-bc18-e534f33b934c"), false ); } } } );
-	addRow( tr( "Silence page:" ), {
-		{ tr( "Show" ), [this, send]() { send( Command::ShowSilencePage, true, m_silenceText->text() ); } },
-		{ tr( "Hide" ), [send]() { send( Command::HideSilencePage, false ); } } } );
-	addRow( tr( "Screen:" ), {
-		{ tr( "Remote control" ), [feature]() { feature( QStringLiteral("ca00ad68-1709-4abe-85e2-48dff6ccf8a2"), true ); } },
-		{ tr( "Fullscreen broadcast" ), [demo]() { demo( QStringLiteral("07b375e1-8ab6-4b48-bcb7-75fb3d56035b"), true ); } },
-		{ tr( "Window demo" ), [demo]() { demo( QStringLiteral("68c55fb9-127e-4c9f-9c90-28b998bf1a47"), true ); } },
-		{ tr( "Stop demo" ), [demo]() {
+	addRow( tr( "声音：" ), {
+		{ tr( "静音" ), [send]() { send( Command::SetMute, true ); } },
+		{ tr( "取消静音" ), [send]() { send( Command::SetMute, false ); } } } );
+	addRow( tr( "上网：" ), {
+		{ tr( "阻断" ), [this]() { setInternetBlock( true ); } },
+		{ tr( "放行" ), [this]() { setInternetBlock( false ); } } } );
+	addRow( tr( "USB 输入：" ), {
+		{ tr( "阻断" ), [feature]() { feature( QStringLiteral("e4a77879-e544-4fec-bc18-e534f33b934c"), true ); } },
+		{ tr( "恢复" ), [feature]() { feature( QStringLiteral("e4a77879-e544-4fec-bc18-e534f33b934c"), false ); } } } );
+	addRow( tr( "肃静页：" ), {
+		{ tr( "显示" ), [this, send]() { send( Command::ShowSilencePage, true, m_silenceText->text() ); } },
+		{ tr( "隐藏" ), [send]() { send( Command::HideSilencePage, false ); } } } );
+	addRow( tr( "屏幕：" ), {
+		{ tr( "远程控制" ), [feature]() { feature( QStringLiteral("ca00ad68-1709-4abe-85e2-48dff6ccf8a2"), true ); } },
+		{ tr( "全屏广播" ), [demo]() { demo( QStringLiteral("07b375e1-8ab6-4b48-bcb7-75fb3d56035b"), true ); } },
+		{ tr( "窗口演示" ), [demo]() { demo( QStringLiteral("68c55fb9-127e-4c9f-9c90-28b998bf1a47"), true ); } },
+		{ tr( "停止演示" ), [demo]() {
 			demo( QStringLiteral("07b375e1-8ab6-4b48-bcb7-75fb3d56035b"), false );
 			demo( QStringLiteral("68c55fb9-127e-4c9f-9c90-28b998bf1a47"), false );
 		} } } );
-	addRow( tr( "UWF:" ), {
-		{ tr( "Query" ), [this]() {
+	addRow( tr( "UWF：" ), {
+		{ tr( "查询" ), [this]() {
 			sendToTargets( Classroom::message( Command::UwfQuery ) );
-			m_systemStatus->setText( tr( "Querying local UWF ..." ) );
+			m_systemStatus->setText( tr( "正在查询本机 UWF 状态…" ) );
 			// uwfmgr.exe may block for seconds; run it off the GUI thread and
 			// deliver the result through a watcher parented to this dialog.
 			auto* watcher = new QFutureWatcher<ClassroomSystem::UwfState>( this );
 			connect( watcher, &QFutureWatcherBase::finished, this, [this, watcher]() {
 				const auto state = watcher->result();
 				watcher->deleteLater();
-				m_systemStatus->setText( tr( "Local UWF: supported=%1 enabled=%2; client results are in the activity log" )
-										 .arg( state.supported ? tr( "yes" ) : tr( "no" ),
-											   state.currentEnabled ? tr( "yes" ) : tr( "no" ) ) );
+				m_systemStatus->setText( tr( "本机 UWF：支持=%1 已启用=%2；学生端结果见活动日志" )
+										 .arg( state.supported ? tr( "是" ) : tr( "否" ),
+											   state.currentEnabled ? tr( "是" ) : tr( "否" ) ) );
 			} );
 			watcher->setFuture( QtConcurrent::run( &ClassroomSystem::uwfState ) );
 		} },
-		{ tr( "Disable + reboot" ), [this]() {
+		{ tr( "禁用并重启" ), [this]() {
 			sendToAll( Classroom::message( Command::UwfSetFilter ) );
 			sendToAll( Classroom::message( Command::UwfRestart ) );
-			m_systemStatus->setText( tr( "UWF disable queued on all clients; reboot sent." ) );
+			m_systemStatus->setText( tr( "已向全部学生端发送禁用 UWF 指令；重启指令已发出。" ) );
 		} },
-		{ tr( "Enable + reboot" ), [this]() {
+		{ tr( "启用并重启" ), [this]() {
 			auto message = Classroom::message( Command::UwfSetFilter );
 			message.addArgument( Argument::Enabled, true );
 			sendToAll( message );
 			sendToAll( Classroom::message( Command::UwfRestart ) );
-			m_systemStatus->setText( tr( "UWF enable queued on all clients; reboot sent." ) );
+			m_systemStatus->setText( tr( "已向全部学生端发送启用 UWF 指令；重启指令已发出。" ) );
 		} } } );
-	addRow( tr( "Uninstall protection:" ), {
-		{ tr( "Enable on all students" ), [this]() { setClientProtection( true ); } },
-		{ tr( "Release" ), [this]() { setClientProtection( false ); } } } );
-	addRow( tr( "Deploy:" ), {
-		{ tr( "Distribute and install" ), [this]() {
+	addRow( tr( "卸载保护：" ), {
+		{ tr( "为全部学生开启" ), [this]() { setClientProtection( true ); } },
+		{ tr( "解除" ), [this]() { setClientProtection( false ); } } } );
+	addRow( tr( "部署：" ), {
+		{ tr( "分发并安装" ), [this]() {
 			// 5.2.2: same guided flow as the tool-bar button - chunked transfer
 			// through the classroom channel plus optional UWF handling.
 			deployInstaller();
 		} },
-		{ tr( "Refresh status" ), [this]() { sendToAll( Classroom::message( Command::UwfQuery ) ); } } } );
-	addRow( tr( "Mobile:" ), {
-		{ tr( "Sync now" ), [this]() { syncNow(); } },
-		{ tr( "Stop bridge" ), [this]() {
+		{ tr( "刷新状态" ), [this]() { sendToAll( Classroom::message( Command::UwfQuery ) ); } } } );
+	addRow( tr( "手机端：" ), {
+		{ tr( "立即同步" ), [this]() { syncNow(); } },
+		{ tr( "停止手机桥" ), [this]() {
 			if( m_bridge ) { m_bridge->stop(); m_systemStatus->setText( m_bridge->status() ); }
 		} } } );
 

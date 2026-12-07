@@ -2,6 +2,18 @@
  * ClassroomSystem.cpp - UWF, audio, InternetGuard and software deployment helpers
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <QtGlobal>
@@ -71,7 +83,7 @@ bool ClassroomSystem::createDesktopShortcut( const QString& name, const QString&
 	if( shortcutName.isEmpty() || shortcutName.contains( QLatin1Char(':') ) ||
 		target.isEmpty() || QFileInfo( target ).isFile() == false )
 	{
-		s_lastError = QStringLiteral("Invalid shortcut name or target");
+		s_lastError = QStringLiteral("无效的快捷方式名称或目标");
 		return false;
 	}
 	using CoInitializeExFn = HRESULT ( WINAPI* )( LPVOID, DWORD );
@@ -118,7 +130,7 @@ bool ClassroomSystem::createDesktopShortcut( const QString& name, const QString&
 				QDir( desktop ).filePath( shortcutName.endsWith( QStringLiteral(".lnk"), Qt::CaseInsensitive ) ?
 					shortcutName : shortcutName + QStringLiteral(".lnk") ) ).toStdWString();
 			ok = SUCCEEDED( persist->Save( shortcutPath.c_str(), TRUE ) );
-			if( ok == false ) { s_lastError = QStringLiteral("Could not save desktop shortcut"); }
+			if( ok == false ) { s_lastError = QStringLiteral("无法保存桌面快捷方式"); }
 		}
 	}
 	if( link ) { link->Release(); }
@@ -130,7 +142,7 @@ bool ClassroomSystem::createDesktopShortcut( const QString& name, const QString&
 	Q_UNUSED(target)
 	Q_UNUSED(arguments)
 	Q_UNUSED(workingDirectory)
-	s_lastError = QStringLiteral("Desktop shortcuts are only available on Windows");
+	s_lastError = QStringLiteral("桌面快捷方式仅在 Windows 上可用");
 	return false;
 #endif
 }
@@ -235,7 +247,7 @@ bool ClassroomSystem::setMute( bool muted )
 	}
 	else
 	{
-		s_lastError = QStringLiteral("Could not open the default audio endpoint");
+		s_lastError = QStringLiteral("无法打开默认音频端点");
 	}
 
 	if( volume ) { volume->Release(); }
@@ -312,7 +324,7 @@ bool ClassroomSystem::setInternetBlock( bool blocked, const QString& teacherIp )
 	const auto safeIp = Classroom::sanitizeUnicastIp( teacherIp );
 	if( blocked && safeIp.isEmpty() )
 	{
-		s_lastError = QStringLiteral("A valid reachable teacher IP is required before blocking the Internet");
+		s_lastError = QStringLiteral("阻断上网前需要有效的教师机 IP");
 		return false;
 	}
 
@@ -361,7 +373,7 @@ bool ClassroomSystem::setInternetBlock( bool blocked, const QString& teacherIp )
 {
 	Q_UNUSED(blocked)
 	Q_UNUSED(teacherIp)
-	s_lastError = QStringLiteral("Internet blocking is only available on Windows");
+	s_lastError = QStringLiteral("上网阻断仅在 Windows 上可用");
 	return false;
 }
 #endif

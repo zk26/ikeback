@@ -1,3 +1,6 @@
+# Copyright (c) 2026 zk26
+# SPDX-License-Identifier: GPL-2.0-or-later
+
 include(BuildIkebackPlugin)
 
 build_ikeback_plugin(classroom

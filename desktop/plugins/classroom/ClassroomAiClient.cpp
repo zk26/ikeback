@@ -2,6 +2,18 @@
  * ClassroomAiClient.cpp - minimal OpenAI-compatible HTTP chat client
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <algorithm>
@@ -139,11 +151,11 @@ void ClassroomAiClient::abort()
 	}
 	if( operation == 1 )
 	{
-		Q_EMIT finished( false, tr( "The connection test was cancelled." ) );
+		Q_EMIT finished( false, tr( "连接测试已取消。" ) );
 	}
 	else if( operation == 2 )
 	{
-		Q_EMIT finished( false, tr( "The request was cancelled." ) );
+		Q_EMIT finished( false, tr( "请求已取消。" ) );
 	}
 }
 
@@ -152,7 +164,7 @@ void ClassroomAiClient::testConnection()
 {
 	if( m_proxyMode )
 	{
-		Q_EMIT finished( false, tr( "Connection testing is unavailable in proxy mode." ) );
+		Q_EMIT finished( false, tr( "代理模式下无法进行连接测试。" ) );
 		return;
 	}
 
@@ -160,7 +172,7 @@ void ClassroomAiClient::testConnection()
 	if( endpoint.isEmpty() || endpoint.host().isEmpty() ||
 		( endpoint.scheme() != QStringLiteral("http") && endpoint.scheme() != QStringLiteral("https") ) )
 	{
-		Q_EMIT finished( false, tr( "AI is not configured or the endpoint is invalid." ) );
+		Q_EMIT finished( false, tr( "AI 未配置或地址无效。" ) );
 		return;
 	}
 
@@ -185,7 +197,7 @@ void ClassroomAiClient::testConnection()
 	if( m_reply == nullptr )
 	{
 		m_testing = false;
-		Q_EMIT finished( false, tr( "Could not send the request." ) );
+		Q_EMIT finished( false, tr( "无法发送请求。" ) );
 		return;
 	}
 
@@ -204,12 +216,12 @@ void ClassroomAiClient::testConnection()
 
 		if( error != QNetworkReply::NoError )
 		{
-			Q_EMIT finished( false, tr( "AI health check failed: %1" ).arg( reply->errorString() ) );
+			Q_EMIT finished( false, tr( "AI 健康检查失败：%1" ).arg( reply->errorString() ) );
 			return;
 		}
 		if( status < 200 || status >= 300 )
 		{
-			Q_EMIT finished( false, tr( "AI health check failed: HTTP %1." ).arg( status ) );
+			Q_EMIT finished( false, tr( "AI 健康检查失败：HTTP %1。" ).arg( status ) );
 			return;
 		}
 		Q_EMIT finished( true, tr( "HTTP %1" ).arg( status ) );
@@ -225,7 +237,7 @@ void ClassroomAiClient::chat( const QVariantList& history, const QString& prompt
 		// the short chat history over Ikeback's existing feature channel.
 		if( m_settings.enabled == false || prompt.trimmed().isEmpty() )
 		{
-			Q_EMIT finished( false, tr( "AI is not enabled or the message is empty." ) );
+			Q_EMIT finished( false, tr( "AI 未启用或消息为空。" ) );
 			return;
 		}
 		Q_EMIT promptRequested( prompt.left( 4000 ), history );
@@ -235,7 +247,7 @@ void ClassroomAiClient::chat( const QVariantList& history, const QString& prompt
 	if( m_teacherRequestsEnabled == false || m_settings.enabled == false ||
 		m_settings.endpoint.isEmpty() || prompt.trimmed().isEmpty() )
 	{
-		Q_EMIT finished( false, tr( "AI is not enabled or configured, or the message is empty." ) );
+		Q_EMIT finished( false, tr( "AI 未启用、未配置或消息为空。" ) );
 		return;
 	}
 
@@ -282,7 +294,7 @@ void ClassroomAiClient::chat( const QVariantList& history, const QString& prompt
 	if( m_reply == nullptr )
 	{
 		m_activeTeacherRequests.removeAll( this );
-		Q_EMIT finished( false, tr( "Could not send the request." ) );
+		Q_EMIT finished( false, tr( "无法发送请求。" ) );
 		return;
 	}
 
@@ -305,7 +317,7 @@ void ClassroomAiClient::chat( const QVariantList& history, const QString& prompt
 
 		if( error != QNetworkReply::NoError )
 		{
-			Q_EMIT finished( false, tr( "AI request failed: %1" ).arg( reply->errorString() ) );
+			Q_EMIT finished( false, tr( "AI 请求失败：%1" ).arg( reply->errorString() ) );
 			return;
 		}
 
@@ -328,7 +340,7 @@ void ClassroomAiClient::chat( const QVariantList& history, const QString& prompt
 
 		if( answer.isEmpty() )
 		{
-			Q_EMIT finished( false, tr( "The AI endpoint returned an unexpected response." ) );
+			Q_EMIT finished( false, tr( "AI 服务返回了意外的响应。" ) );
 			return;
 		}
 

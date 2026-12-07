@@ -2,6 +2,18 @@
  * ClassroomData.cpp - roster, per-machine event logs and interest analysis
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <algorithm>
@@ -700,7 +712,7 @@ bool ClassroomRoster::importTable( const QString& text, const QString& defaultCl
 
 	if( seatColumn < 0 || nameColumn < 0 )
 	{
-		result.note( tr( "No seat/name column found in the imported table." ) );
+		result.note( tr( "导入的表格中未找到座位/姓名列。" ) );
 		return false;
 	}
 
@@ -721,13 +733,12 @@ bool ClassroomRoster::importTable( const QString& text, const QString& defaultCl
 		if( isBlankRecord( record ) ) { continue; }
 		if( ++rows > MaxImportRows )
 		{
-			result.note( tr( "The table has more than %1 rows; the remaining rows were not imported." )
-						 .arg( MaxImportRows ) );
+			result.note( tr( "表格超过 %1 行；其余行未导入。" ).arg( MaxImportRows ) );
 			break;
 		}
 		if( record.size() > MaxImportColumns )
 		{
-			result.note( tr( "Line %1: row skipped (too many columns or an over-long cell)" ).arg( recordLine ) );
+			result.note( tr( "第 %1 行：已跳过该行（列数过多或单元格过长）" ).arg( recordLine ) );
 			continue;
 		}
 		bool overLongCell = false;
@@ -737,7 +748,7 @@ bool ClassroomRoster::importTable( const QString& text, const QString& defaultCl
 		}
 		if( overLongCell )
 		{
-			result.note( tr( "Line %1: row skipped (too many columns or an over-long cell)" ).arg( recordLine ) );
+			result.note( tr( "第 %1 行：已跳过该行（列数过多或单元格过长）" ).arg( recordLine ) );
 			continue;
 		}
 		const auto trimmed = [&record]( int column ) {
@@ -748,7 +759,7 @@ bool ClassroomRoster::importTable( const QString& text, const QString& defaultCl
 		if( className.isEmpty() ) { className = defaultClassName; }
 		if( className.isEmpty() )
 		{
-			result.note( tr( "Line %1: no class name" ).arg( recordLine ) );
+			result.note( tr( "第 %1 行：缺少班级名称" ).arg( recordLine ) );
 			continue;
 		}
 
@@ -759,12 +770,12 @@ bool ClassroomRoster::importTable( const QString& text, const QString& defaultCl
 		if( student.seat.isEmpty() && student.name.isEmpty() ) { continue; }
 		if( student.name.isEmpty() )
 		{
-			result.note( tr( "Line %1: no student name" ).arg( recordLine ) );
+			result.note( tr( "第 %1 行：缺少学生姓名" ).arg( recordLine ) );
 			continue;
 		}
 		if( student.ip.isEmpty() == false && isValidRosterAddress( student.ip ) == false )
 		{
-			result.note( tr( "Line %1: %2 is not a valid IP address" ).arg( recordLine ).arg( student.ip ) );
+			result.note( tr( "第 %1 行：%2 不是有效的 IP 地址" ).arg( recordLine ).arg( student.ip ) );
 			continue;
 		}
 
@@ -796,7 +807,7 @@ bool ClassroomRoster::importTable( const QString& text, const QString& defaultCl
 		if( ipConflict )
 		{
 			++result.ipConflicts;
-			result.note( tr( "Line %1: %2 already uses IP %3 in class %4" )
+			result.note( tr( "第 %1 行：班级 %4 中 %2 已在使用 IP %3" )
 							 .arg( recordLine ).arg( student.name, student.ip, className ) );
 			continue;
 		}

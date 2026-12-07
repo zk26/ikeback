@@ -81,12 +81,15 @@ SPDX-License-Identifier: GPL-2.0-or-later
 | 项目 | 关系 | 说明 |
 |---|---|---|
 | [Veyon](https://github.com/veyon/veyon) | **上游代码** | 本仓库由其派生，保留全部原有声明 |
+| Veyon 商业 Add-ons | **不包含** | 上网管控、动态网络发现、Entra ID 同步、合规录屏等属于商业授权内容，不属于 Veyon Core 的 GPL 开源范围；本仓库未并入其代码或实现 |
 | `G:/UWFTool`（本地参考项目） | **仅参考设计思路** | 借鉴 `uwfmgr.exe` 子命令、UWF WMI 类与「关保护→重启→安装→恢复」流程概念；**未复制任何源代码、脚本、图标、文档或资源** |
 | [Monitoring-Center](https://github.com/candiedoperation/Monitoring-Center) | **仅参考设计思路** | 借鉴「移动端驱动 Veyon」理念；手机端为从零编写的 Kotlin 工程，**未复制任何代码、界面或资源** |
 | Qt / QCA / LibVNC / OpenSSL / zlib / AndroidX / Material / Gradle 等 | 构建期依赖 | 各自遵循原有许可证，本仓库**不附带其二进制** |
 
-本仓库**不包含**任何第三方预编译库、内核驱动、字体、第三方图片或音频素材。
-Android 图标为 Android Studio 模板默认资源；桌面端图标沿用 Veyon 自带资源。
+本仓库源码**不捆绑**第三方预编译库、内核驱动、字体、第三方图片或音频素材。
+Windows 发布安装包会随附 Qt6 / QCA / OpenSSL / MinGW 运行时 DLL，其许可与分发义务见
+[`IKEBACK-THIRD-PARTY.md`](IKEBACK-THIRD-PARTY.md)。Android 启动图标由仓库根 `ikeback_logo.png`
+生成，桌面端图标也由该标识生成；均不属于 Android Studio 模板默认资源。
 完整清单见 [`IKEBACK-THIRD-PARTY.md`](IKEBACK-THIRD-PARTY.md)。
 
 ## 6. 商标与名称

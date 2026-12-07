@@ -20,7 +20,7 @@
 |---|---|
 | Veyon 上游源码（`desktop/` 中除本分支新增/修改文件外的全部内容） | Copyright (c) 2017-2026 Tobias Junghans 及 Veyon 贡献者，按各文件头声明 |
 | 本分支新增与修改内容（`desktop/plugins/classroom/`、`mobile/`、`docs/`、`scripts/`、根级文件、核心扩展点改动） | Copyright (c) 2026 zk26 |
-| 上游许可证全文 | `LICENSE` / `desktop/COPYING`（GNU GPL v2） |
+| 上游许可证全文 | `LICENSE` / `desktop/COPYING`（GNU GPL v2 全文；项目按 GPL-2.0-or-later 授权） |
 
 「本分支新增与修改内容」的版权声明**不削弱也不替换**上游权利人的权利；
 两部分的权利均受 GPL 约束，且**整体作为一个程序**按 GPL-2.0-or-later 授权。
@@ -94,6 +94,7 @@ CMake 构建目标 `veyon-master` …（仅编译期标识，实际产物名见�
 | 名称 | 关系 | 说明 |
 |---|---|---|
 | Veyon (`veyon/veyon`) | **上游源码** | 本仓库由其 fork/派生而来，保留全部原有版权与许可证声明 |
+| Veyon 商业 Add-ons | **不包含** | 上网管控、动态网络发现、Entra ID 同步、合规录屏等商业插件不属于 Veyon Core 的 GPL 开源范围，本仓库未并入其代码或实现 |
 | `G:/UWFTool` | **仅参考设计思路** | 借鉴 `uwfmgr.exe` 子命令、WMI 类与「关保护→重启→安装→恢复」流程概念；**未复制任何源代码、脚本、图标、文档或资源** |
 | Monitoring-Center (`candiedoperation/Monitoring-Center`) | **仅参考设计思路** | 借鉴「移动端驱动 Veyon」理念；手机端为本仓库从零编写的 Kotlin 工程，**未复制任何源代码、界面或资源** |
 | Qt / QCA / LibVNC / OpenSSL / zlib / libjpeg / LZO | 构建期依赖 | 各自遵循其原有许可证，本仓库不附带其二进制 |

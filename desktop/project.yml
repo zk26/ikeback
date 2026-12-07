@@ -1,19 +1,19 @@
 project:
-  name: Ikeback
-  version: 4.11.4
+  name: ikeback
+  version: 5.3.9
   copyright: 2004-2026
-  author: Tobias Junghans
-  contact: Tobias Junghans <tobydox@veyon.io>
+  author: zk26
+  contact: https://github.com/zk26/ikeback/issues
   contributors:
     - Tobias Junghans <tobydox@veyon.io>
-  description: Virtual Eye On Networks - OpenSource classroom management
-  license: GPL-2.0
+  description: Open-source classroom management based on Veyon
+  license: GPL-2.0-or-later
   category: Education
   homepage: https://github.com/zk26/ikeback
   repository:
     type: git
-    url: https://github.com/veyon/veyon.git
+    url: https://github.com/zk26/ikeback.git
   bugs:
-    url: https://github.com/veyon/desktop/issues
+    url: https://github.com/zk26/ikeback/issues
   documentation:
-    url: https://docs.ikeback.io
+    url: https://github.com/zk26/ikeback#readme

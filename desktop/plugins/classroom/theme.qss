@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 zk26; SPDX-License-Identifier: GPL-2.0-or-later */
+
 QWidget#classroomClient, QWidget#classroomAi, QWidget#classroomShop,
 QWidget#classroomCheckIn, QWidget#classroomScore, QWidget#classroomSignIn,
 QWidget#classroomScoreDialog, QWidget#classroomSilence, QWidget#classroomConfiguration,
@@ -80,9 +82,13 @@ QPushButton {
 }
 
 QPushButton#classroomQuickAction {
-    min-height: 34px;
-    padding: 5px 9px;
+    min-height: 38px;
+    padding: 6px 12px;
     font-size: 12px;
+}
+
+QPushButton:focus {
+    border: 2px solid %PRIMARY%;
 }
 
 QPushButton:hover {
@@ -354,8 +360,50 @@ QWidget#classroomStatusBar {
     border-radius: 12px;
 }
 
+QLabel#classroomStateBadge {
+    background: %SURFACE%;
+    border: 1px solid %BORDER%;
+    border-radius: 10px;
+    padding: 5px 12px;
+    color: %TEXT%;
+    font-size: 13px;
+    font-weight: bold;
+}
+
+QLabel#classroomStateBadge[state="success"] {
+    color: %SUCCESS%;
+    border-color: %SUCCESS%;
+}
+
+QLabel#classroomStateBadge[state="warning"] {
+    color: %WARNING%;
+    border-color: %WARNING%;
+}
+
+QLabel#classroomClassLabel {
+    color: %TEXT%;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QFrame#classroomContextBar {
+    background: %SURFACE%;
+    border: 1px solid %BORDER%;
+    border-radius: 10px;
+}
+
+QLabel#classroomCheckInSummary {
+    background: %SURFACE_ALT%;
+    border: 1px solid %BORDER%;
+    border-radius: 8px;
+    padding: 7px 10px;
+    color: %TEXT%;
+    font-size: 12px;
+}
+
 QPushButton#classroomLessonButton {
-    min-width: 96px;
+    min-width: 112px;
+    min-height: 38px;
 }
 
 QListWidget#classroomNavigation {

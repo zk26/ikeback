@@ -73,11 +73,13 @@ if [ -z "$PY" ]; then
 fi
 "$PY" "$ROOT/desktop/scripts/collect_mingw_deps.py" --payload "$PAYLOAD" --ucrt "$UCRT"
 
-echo "== Simplified Chinese translations =="
-# Built by the CI step `lrelease desktop/translations/ikeback_zh_CN.ts`.
-# Without these the UI stays English even on a Chinese Windows install.
+echo "== translations =="
+# Local builds write catalogs below build/translations; keep the repository-root
+# location as a fallback for older build layouts.
 mkdir -p "$PAYLOAD/translations"
-if [ -d "$ROOT/translations" ]; then
+if [ -d "$BUILD/translations" ]; then
+  cp "$BUILD"/translations/*.qm "$PAYLOAD/translations/" 2>/dev/null || true
+elif [ -d "$ROOT/translations" ]; then
   cp "$ROOT"/translations/*.qm "$PAYLOAD/translations/" 2>/dev/null || true
 fi
 

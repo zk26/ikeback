@@ -1,3 +1,4 @@
+# Modified for ikeback on 2026-12-07: include the derivative-work copyright.
 function(add_windows_resources TARGET)
 	set(args_option REQUIRE_ADMINISTRATOR_PRIVILEGES CONSOLE)
 	set(args_single NAME DESCRIPTION WINDOWS_ICON)
@@ -53,7 +54,7 @@ function(add_windows_resources TARGET)
 		"			VALUE \"ProductVersion\",   \"${VERSION_STRING}\\0\"\n"
 		"			VALUE \"FileDescription\",  \"${arg_DESCRIPTION}\\0\"\n"
 		"			VALUE \"FileVersion\",      \"${VERSION_STRING}\\0\"\n"
-		"			VALUE \"LegalCopyright\",   \"Copyright (c) 2017-2026 Veyon Solutions / Tobias Junghans\\0\"\n"
+		"			VALUE \"LegalCopyright\",   \"Copyright (c) 2026 zk26; upstream Copyright (c) 2017-2026 Veyon Solutions / Tobias Junghans\\0\"\n"
 		"			VALUE \"OriginalFilename\", \"${IKEBACK_OUTPUT_NAME}.${SUFFIX}\\0\"\n"
 		"		END\n"
 		"	END\n"

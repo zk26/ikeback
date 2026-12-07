@@ -1,11 +1,12 @@
 # Basic information
+# Modified for ikeback on 2026-12-07: current maintainer metadata and GPL-2.0-or-later.
 if(NOT CPACK_PACKAGE_NAME)
 	set(CPACK_PACKAGE_NAME "ikeback")
 endif()
 set(CPACK_PACKAGE_VERSION "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}.${VERSION_BUILD}")
 
 set(CPACK_PACKAGING_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX}")
-set(CPACK_PACKAGE_CONTACT "Tobias Junghans <tobydox@veyon.io>")
+set(CPACK_PACKAGE_CONTACT "https://github.com/zk26/ikeback/issues")
 set(CPACK_PACKAGE_HOMEPAGE "https://github.com/zk26/ikeback")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Cross-platform computer control and classroom management")
 set(CPACK_PACKAGE_VENDOR "zk26")
@@ -76,7 +77,7 @@ else()
 		set(CPACK_RPM_PACKAGE_REQUIRES ${CPACK_RPM_PACKAGE_REQUIRES} "qca-qt5-ossl")
 	endif()
 endif()
-set(CPACK_RPM_PACKAGE_LICENSE "GPLv2")
+set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
 set(CPACK_RPM_PACKAGE_DESCRIPTION ${CPACK_DEBIAN_PACKAGE_DESCRIPTION})
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION /lib)
 

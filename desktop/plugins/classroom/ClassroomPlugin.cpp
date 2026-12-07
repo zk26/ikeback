@@ -3,6 +3,18 @@
  *                      and behaviour monitoring
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <QtGlobal>
@@ -212,21 +224,21 @@ ClassroomPlugin::ClassroomPlugin( QObject* parent ) :
 	m_clientFeature( Feature( QStringLiteral("ClassroomClient"),
 							  Feature::Flag::Session | Feature::Flag::Service | Feature::Flag::Worker,
 							  clientFeatureUid(), Feature::Uid(),
-							  tr( "Classroom client" ), {}, {} ) ),
+							  tr( "学生客户端" ), {}, {} ) ),
 	// Name + seat sign-in replaces Ikeback's username/password logon buttons.
 	// Action|Master only (like the console feature): no Worker flag, so no
 	// extra worker process; startFeature() never calls prepareLogon().
 	m_signInFeature( Feature( QStringLiteral("ClassroomSignIn"),
 							  Feature::Flag::Action | Feature::Flag::Master,
 							  signInFeatureUid(), Feature::Uid(),
-							  tr( "Sign in" ), {},
-							  tr( "Sign in a student by name and seat number" ),
+							  tr( "学生签到" ), {},
+							  tr( "按姓名与座位号为学生签到" ),
 							  QStringLiteral(":/classroom/icons/check-in.png") ) ),
 	m_signOutFeature( Feature( QStringLiteral("ClassroomSignOut"),
 							   Feature::Flag::Action | Feature::Flag::Master,
 							   signOutFeatureUid(), Feature::Uid(),
-							   tr( "Sign out" ), {},
-							   tr( "Sign out the current student" ),
+							   tr( "学生签退" ), {},
+							   tr( "签退当前学生" ),
 							   QStringLiteral(":/core/edit-delete.png") ) ),
 	// 5.2.0: the quick tools and check-in actions are first-class tool-bar
 	// buttons. They only open UI in the Master process - no Worker flag, so no
@@ -676,6 +688,7 @@ bool ClassroomPlugin::controlFeature( Feature::Uid featureUid, Operation operati
 		message.addArgument( Argument::KeyConfigured,
 							 m_configuration.sessionKey().isEmpty() == false ||
 							 settings()->object().value( QStringLiteral("sessionKey") ).toString().isEmpty() == false );
+		message.addArgument( Argument::Enabled, m_dialog ? m_dialog->lessonActive() : false );
 	}
 	sendFeatureMessage( message, computerControlInterfaces );
 	return true;
@@ -722,13 +735,13 @@ bool ClassroomPlugin::startFeature( IkebackMasterInterface& master, const Featur
 	if( feature.uid() == signOutFeatureUid() )
 	{
 		auto message = Classroom::message( Command::ForceLogout );
-		message.addArgument( Argument::Reason, tr( "signed out by teacher" ) );
+		message.addArgument( Argument::Reason, tr( "已被教师签退" ) );
 		sendFeatureMessage( message, computerControlInterfaces );
 
 		ClassroomEvent event;
 		event.timestamp = QDateTime::currentDateTime();
 		event.type = EventType::logout();
-		event.detail = tr( "signed out by teacher" );
+		event.detail = tr( "已被教师签退" );
 		store()->append( event );
 		return true;
 	}
@@ -847,6 +860,9 @@ void ClassroomPlugin::startClient( IkebackServerInterface& server )
 	message.addArgument( Argument::KeyConfigured, m_configuration.sessionKey().isEmpty() == false );
 	message.addArgument( Argument::SessionId,
 						 QDateTime::currentDateTime().toString( QStringLiteral("yyyyMMdd-HHmmss") ) );
+	// A restarted worker must come back with the lesson state it had before
+	// the crash instead of waiting up to 30 s for the teacher heartbeat.
+	message.addArgument( Argument::Enabled, m_serverLessonActive );
 	server.featureWorkerManager().sendMessageToUnmanagedSessionWorker( message );
 }
 
@@ -979,6 +995,16 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackServerInterface& server, cons
 	{
 		persistAdminKeyHash( QJsonDocument::fromJson(
 			message.argument( Argument::SettingsJson ).toString().toUtf8() ).object() );
+	}
+	// Remember the last lesson state relayed through this machine so the
+	// watchdog can restore it when it relaunches a crashed session worker.
+	if( command == Command::StartClient || command == Command::ApplySession ||
+		command == Command::SetSettings || command == Command::SetSessionKey )
+	{
+		if( message.argument( Argument::Enabled ).isValid() )
+		{
+			m_serverLessonActive = message.argument( Argument::Enabled ).toBool();
+		}
 	}
 #ifdef Q_OS_WIN
 	if( command == Command::SetExitProtection )
@@ -1250,8 +1276,8 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 		event.host = host;
 		event.type = EventType::internet();
 		event.detail = success
-			? ( requested ? QStringLiteral("Internet block enabled") : QStringLiteral("Internet block disabled") )
-			: QStringLiteral("Internet block failed: %1").arg( detail );
+			? ( requested ? QStringLiteral("上网已阻断") : QStringLiteral("上网已恢复") )
+			: QStringLiteral("上网阻断失败：%1").arg( detail );
 		store()->append( event );
 		Q_EMIT eventReceived();
 		return true;
@@ -1370,7 +1396,7 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 		const auto aiSettings = ClassroomAiClient::Settings::fromJson( settings()->object(), fallback );
 		if( ClassroomAiClient::teacherRequestsEnabled() == false || aiSettings.enabled == false )
 		{
-			sendAiReply( false, tr( "AI is disabled or cancelled by the teacher." ), AiPhase::failed() );
+			sendAiReply( false, tr( "AI 已被老师禁用或取消。" ), AiPhase::failed() );
 			return true;
 		}
 
@@ -1392,7 +1418,7 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 
 		if( aiSettings.endpoint.isEmpty() || prompt.trimmed().isEmpty() )
 		{
-			sendAiReply( false, tr( "AI is not configured or the message is empty." ), AiPhase::failed() );
+			sendAiReply( false, tr( "AI 未配置或消息为空。" ), AiPhase::failed() );
 			return true;
 		}
 
@@ -1411,7 +1437,7 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 
 		// There is no scheduler queue. The request is about to start, so report
 		// the nonterminal state now; finished() sends the one terminal result.
-		sendAiReply( false, tr( "AI is processing your request..." ), AiPhase::running() );
+		sendAiReply( false, tr( "AI 正在处理你的请求…" ), AiPhase::running() );
 		client->chat( history, prompt );
 
 		ClassroomEvent event;
@@ -1489,8 +1515,8 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 		event.ip = message.argument( Argument::Ip ).toString();
 		event.host = message.argument( Argument::Host ).toString();
 		event.type = loggedIn ? EventType::assign() : EventType::logout();
-		event.detail = loggedIn ? QStringLiteral("student self signed in")
-								: QStringLiteral("student signed out");
+		event.detail = loggedIn ? QStringLiteral("学生自助签到")
+								: QStringLiteral("学生自助签退");
 		const auto display = loggedIn ?
 			QStringLiteral("座位 %1 %2").arg( event.seat, event.student ).trimmed() : QString{};
 		const auto identity = QVector<QString>{ className, seat, student };
@@ -1977,7 +2003,7 @@ void ClassroomPlugin::ensureClientUi( IkebackWorkerInterface& worker )
 			.addArgument( Argument::Student, m_student )
 			.addArgument( Argument::Host, m_hostName )
 			.addArgument( Argument::Ip, m_ipAddress )
-			.addArgument( Argument::Message, tr( "Student is calling the teacher" ) );
+			.addArgument( Argument::Message, tr( "学生在呼叫老师" ) );
 		m_worker->sendFeatureMessageReply( call );
 	} );
 	connect( m_monitor, &ClassroomMonitor::activity, this,
@@ -2134,7 +2160,7 @@ void ClassroomPlugin::setLocalProtection( bool enabled, const QString& proof )
 	if( ClassroomSecrets::adminKeyHashConfigured(
 		m_workerSettings.value( SettingKey::adminKeyHash() ).toString() ) == false )
 	{
-		m_clientWidget->setProtectionResult( false );
+		if( m_clientWidget ) { m_clientWidget->setProtectionResult( false ); }
 		return;
 	}
 	QSettings user( QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\ikeback\\Classroom"),
@@ -2358,7 +2384,10 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		m_keyConfigured = message.argument( Argument::KeyConfigured ).toBool();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
 		m_clientWidget->setKeyConfigured( m_keyConfigured );
-		m_clientWidget->setLessonState( false );
+		// Newer masters carry the lesson state so a restarted worker card can
+		// wake immediately; older masters never send Enabled here.
+		m_clientWidget->setLessonState( message.argument( Argument::Enabled ).isValid()
+											? message.argument( Argument::Enabled ).toBool() : false );
 		resumePackageDeployment();
 		auto protectionReply = Classroom::message( Command::ProtectionStateReport );
 		protectionReply.addArgument( Argument::Enabled,
@@ -2382,7 +2411,10 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		m_keyConfigured = message.argument( Argument::KeyConfigured ).toBool();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
 		m_clientWidget->setKeyConfigured( m_keyConfigured );
-		m_clientWidget->setLessonState( message.argument( Argument::Enabled ).toBool() );
+		if( message.argument( Argument::Enabled ).isValid() )
+		{
+			m_clientWidget->setLessonState( message.argument( Argument::Enabled ).toBool() );
+		}
 		updateTrayTooltip();
 		if( message.argument( Argument::Revision ).isValid() )
 		{
@@ -2396,6 +2428,10 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 
 	case Command::SetSettings:
 		applyWorkerSettings( settingsFromJson() );
+		if( message.argument( Argument::Enabled ).isValid() )
+		{
+			m_clientWidget->setLessonState( message.argument( Argument::Enabled ).toBool() );
+		}
 		if( message.argument( Argument::Revision ).isValid() )
 		{
 			acknowledgeSettings( message.argument( Argument::Revision ).toInt() );
@@ -2421,6 +2457,17 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		m_keyConfigured = message.argument( Argument::KeyConfigured ).toBool();
 		m_sessionId = message.argument( Argument::SessionId ).toString();
 		m_clientWidget->setKeyConfigured( m_keyConfigured );
+		if( message.argument( Argument::RosterJson ).isValid() )
+		{
+			const auto className = message.argument( Argument::ClassName ).toString().trimmed();
+			const auto identityEpoch = message.argument( Argument::IdentityEpoch ).toString();
+			m_className = className;
+			m_identityEpoch = identityEpoch;
+			m_clientWidget->setRoster(
+				QJsonDocument::fromJson( message.argument( Argument::RosterJson ).toString().toUtf8() ).object(),
+				className, identityEpoch );
+			updateTrayTooltip();
+		}
 		if( message.argument( Argument::Enabled ).isValid() )
 		{
 			m_clientWidget->setLessonState( message.argument( Argument::Enabled ).toBool() );
@@ -2605,7 +2652,7 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 			reason = QStringLiteral("A valid configured administrator key is required");
 		}
 #else
-		reason = QStringLiteral("Uninstall protection is only available on Windows");
+		reason = QStringLiteral("卸载保护仅在 Windows 上可用");
 #endif
 		reportEvent( EventType::protection(),
 			confirmed ? ( protect ? QStringLiteral("uninstall protection enabled by teacher")
@@ -3049,7 +3096,7 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		if( confirmed == false ) { reason = QStringLiteral("HKCU ExitProtection write/readback failed"); }
 #else
 		confirmed = false;
-		reason = QStringLiteral("Client protection is only available on Windows");
+		reason = QStringLiteral("客户端保护仅在 Windows 上可用");
 #endif
 		reportEvent( EventType::protection(),
 			confirmed ? ( enabled ? QStringLiteral("client protection enabled by teacher")

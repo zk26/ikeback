@@ -2,6 +2,18 @@
  * ClassroomScorePanel.cpp - teacher UI for daily scoring, rules, word clouds and term reports
  *
  * This file is part of the Ikeback classroom modification.
+ * Copyright (c) 2026 zk26
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
  */
 
 #include <algorithm>
@@ -73,7 +85,10 @@ bool writeFileCompletely( const QString& fileName, const QByteArray& data, QStri
 bool tryLockScoreBook( const QString& fileName, QLockFile& lock )
 {
 	if( QDir().mkpath( QFileInfo( fileName ).absolutePath() ) == false ) { return false; }
-	return lock.tryLock( 1000 );
+	if( lock.tryLock( 1000 ) ) { return true; }
+	// A crashed writer leaves a stale lock file behind; remove it only when the
+	// recorded process is really gone, then try once more.
+	return lock.removeStaleLockFile() && lock.tryLock( 1000 );
 }
 
 
