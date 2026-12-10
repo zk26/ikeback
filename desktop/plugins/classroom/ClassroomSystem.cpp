@@ -18,13 +18,18 @@
 
 #include <QtGlobal>
 
+#include <algorithm>
+
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 #include <QLibrary>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QVariant>
 
 #include "ClassroomProtocol.h"
 #include "ClassroomSystem.h"
@@ -379,25 +384,178 @@ bool ClassroomSystem::setInternetBlock( bool blocked, const QString& teacherIp )
 #endif
 
 
-QString ClassroomSystem::softwareInstallCommand( const QString& packagePath )
+namespace
 {
-	const auto path = packagePath.trimmed();
-	// The path is interpolated into a quoted command line. Quotes and line
-	// breaks would be able to change how msiexec/cmd parses that line.
-	if( path.isEmpty() || path.contains( QLatin1Char('"') ) ||
-		path.contains( QLatin1Char('\n') ) || path.contains( QLatin1Char('\r') ) )
+
+//! The three places Windows keeps the "Apps & features" entries.
+const char* const softwareRoots[] = {
+	"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+	"HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+	"HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+};
+
+bool isKnownSoftwareRoot( const QString& root )
+{
+	for( const auto* candidate : softwareRoots )
 	{
-		return {};
+		if( root == QLatin1String( candidate ) ) { return true; }
 	}
-	const auto lower = path.toLower();
-	// Scripts are deliberately not supported: they turn a path into arbitrary
-	// command execution. Only signed Windows installers / executables are.
-	if( lower.endsWith( QStringLiteral(".msi") ) )
+	return false;
+}
+
+//! Removing the classroom client would drop the machine off the teacher's
+//! console in the middle of the operation, so it is never offered or accepted.
+//! The installed DisplayName is "ikee课堂 Student/Teacher"; the binaries and
+//! service still carry the older "ikeback" / upstream "veyon" names.
+bool isProtectedSoftware( const QString& name )
+{
+	const auto lower = name.toLower();
+	return lower.contains( QStringLiteral("ikeback") ) ||
+		   lower.contains( QStringLiteral("veyon") ) ||
+		   lower.contains( QStringLiteral("ikee") ) ||
+		   name.contains( QStringLiteral("课堂") );
+}
+
+QString msiProductCode( const QString& command )
+{
+	static const QRegularExpression pattern( QStringLiteral(
+		"\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}") );
+	const auto match = pattern.match( command );
+	return match.hasMatch() ? match.captured( 0 ) : QString{};
+}
+
+bool isMsiUninstall( const QString& command )
+{
+	return command.contains( QStringLiteral("msiexec"), Qt::CaseInsensitive ) &&
+		msiProductCode( command ).isEmpty() == false;
+}
+
+bool isSystemComponent( const QVariant& value )
+{
+	return value.toString().trimmed() == QStringLiteral("1") || value.toInt() == 1;
+}
+
+}
+
+
+QVector<ClassroomSystem::InstalledSoftware> ClassroomSystem::installedSoftware()
+{
+	QVector<InstalledSoftware> result;
+#ifdef Q_OS_WIN
+	for( const auto* root : softwareRoots )
 	{
-		return QStringLiteral("msiexec.exe /i \"%1\" /quiet /norestart").arg( path );
+		QSettings settings( QLatin1String( root ), QSettings::Registry64Format );
+		const auto groups = settings.childGroups();
+		for( const auto& group : groups )
+		{
+			if( group.isEmpty() || group.contains( QLatin1Char('\\') ) || group.contains( QLatin1Char('/') ) )
+			{
+				continue;
+			}
+			settings.beginGroup( group );
+			const auto name = settings.value( QStringLiteral("DisplayName") ).toString().trimmed();
+			const auto uninstall = settings.value( QStringLiteral("UninstallString") ).toString().trimmed();
+			const auto quiet = settings.value( QStringLiteral("QuietUninstallString") ).toString().trimmed();
+			const auto systemComponent = settings.value( QStringLiteral("SystemComponent") );
+			const auto parentKey = settings.value( QStringLiteral("ParentKeyName") ).toString().trimmed();
+			const auto version = settings.value( QStringLiteral("DisplayVersion") ).toString().trimmed();
+			const auto publisher = settings.value( QStringLiteral("Publisher") ).toString().trimmed();
+			const auto location = settings.value( QStringLiteral("InstallLocation") ).toString().trimmed();
+			settings.endGroup();
+
+			if( name.isEmpty() || uninstall.isEmpty() ) { continue; }
+			// Updates and Windows components have no uninstaller of their own.
+			if( isSystemComponent( systemComponent ) || parentKey.isEmpty() == false ) { continue; }
+			if( isProtectedSoftware( name ) ) { continue; }
+
+			InstalledSoftware entry;
+			entry.id = QString::fromLatin1( root ) + QLatin1Char('|') + group;
+			entry.name = name;
+			entry.version = version;
+			entry.publisher = publisher;
+			entry.installLocation = location;
+			entry.silent = quiet.isEmpty() == false || isMsiUninstall( uninstall );
+			result.append( entry );
+		}
 	}
-	if( lower.endsWith( QStringLiteral(".exe") ) == false ) { return {}; }
-	// Inno Setup / NSIS / InstallShield all accept /VERYSILENT or /S; the teacher
-	// can override the arguments in the deployment dialog.
-	return QStringLiteral("\"%1\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /S").arg( path );
+	std::sort( result.begin(), result.end(), []( const InstalledSoftware& left, const InstalledSoftware& right ) {
+		const auto byName = left.name.compare( right.name, Qt::CaseInsensitive );
+		return byName != 0 ? byName < 0 : left.id < right.id;
+	} );
+#else
+	s_lastError = QStringLiteral("软件列表仅在 Windows 上可用");
+#endif
+	return result;
+}
+
+
+bool ClassroomSystem::softwareUninstallCommand( const QString& id, QString* program, QStringList* arguments,
+												QString* displayName, QString* error )
+{
+	const auto fail = [error]( const QString& message ) {
+		s_lastError = message;
+		if( error ) { *error = message; }
+		return false;
+	};
+
+	const auto separator = id.indexOf( QLatin1Char('|') );
+	if( separator <= 0 ) { return fail( QStringLiteral("无效的软件标识") ); }
+	const auto root = id.left( separator );
+	const auto subkey = id.mid( separator + 1 );
+	// The id is rebuilt from this machine's own registry below, so a tampered
+	// message can at worst point at another uninstall entry - never at a
+	// command line of the sender's choosing.
+	if( isKnownSoftwareRoot( root ) == false || subkey.isEmpty() ||
+		subkey.contains( QLatin1Char('\\') ) || subkey.contains( QLatin1Char('/') ) )
+	{
+		return fail( QStringLiteral("无效的软件标识") );
+	}
+
+#ifdef Q_OS_WIN
+	QSettings settings( root, QSettings::Registry64Format );
+	settings.beginGroup( subkey );
+	const auto name = settings.value( QStringLiteral("DisplayName") ).toString().trimmed();
+	const auto uninstall = settings.value( QStringLiteral("UninstallString") ).toString().trimmed();
+	const auto quiet = settings.value( QStringLiteral("QuietUninstallString") ).toString().trimmed();
+	settings.endGroup();
+
+	if( name.isEmpty() || uninstall.isEmpty() ) { return fail( QStringLiteral("学生机上已找不到该软件") ); }
+	if( isProtectedSoftware( name ) ) { return fail( QStringLiteral("为保证课堂连接，禁止远程卸载 %1").arg( name ) ); }
+	if( displayName ) { *displayName = name; }
+
+	const auto command = quiet.isEmpty() ? uninstall : quiet;
+	if( isMsiUninstall( command ) )
+	{
+		if( program ) { *program = QStringLiteral("msiexec.exe"); }
+		if( arguments )
+		{
+			*arguments = QStringList{ QStringLiteral("/x"), msiProductCode( command ),
+									  QStringLiteral("/quiet"), QStringLiteral("/norestart") };
+		}
+		return true;
+	}
+
+	const auto parts = QProcess::splitCommand( command );
+	if( parts.isEmpty() || parts.first().isEmpty() ) { return fail( QStringLiteral("无法解析卸载命令") ); }
+	const auto executable = parts.first();
+	if( QFileInfo( executable ).isAbsolute() && QFileInfo::exists( executable ) == false )
+	{
+		return fail( QStringLiteral("卸载程序不存在：%1").arg( executable ) );
+	}
+	if( program ) { *program = executable; }
+	if( arguments ) { *arguments = parts.mid( 1 ); }
+	if( quiet.isEmpty() && arguments )
+	{
+		// The entry publishes no silent switch. Append the flags Inno Setup and
+		// NSIS accept; other uninstallers ignore them and show their own window.
+		arguments->append( QStringList{ QStringLiteral("/VERYSILENT"), QStringLiteral("/SUPPRESSMSGBOXES"),
+										QStringLiteral("/NORESTART"), QStringLiteral("/S") } );
+	}
+	return true;
+#else
+	Q_UNUSED(program)
+	Q_UNUSED(arguments)
+	Q_UNUSED(displayName)
+	return fail( QStringLiteral("远程卸载仅在 Windows 上可用") );
+#endif
 }

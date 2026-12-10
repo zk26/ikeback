@@ -315,7 +315,21 @@ enum class Command
 	// Settings revision sync (append only). Students request the current
 	// teacher-filtered snapshot on connect and acknowledge applied revisions.
 	SettingsRequest,
-	SettingsAck
+	SettingsAck,
+
+	// 5.3.10 remote software uninstall (ALWAYS append: numeric values are the
+	// wire protocol). The teacher never sends a command line: it sends the
+	// registry entry id reported by the student and the student rebuilds the
+	// uninstaller command from its own registry.
+	//   QuerySoftware     teacher -> student: rescan and report.
+	//   SoftwareList      student -> teacher: SoftwareJson chunk + ChunkIndex/
+	//                     ChunkCount + OperationId.
+	//   UninstallSoftware teacher -> student: one SoftwareId + OperationId.
+	//   UninstallResult   student -> teacher: Result + Detail + SoftwareId.
+	QuerySoftware,
+	SoftwareList,
+	UninstallSoftware,
+	UninstallResult
 };
 
 enum class Argument
@@ -426,7 +440,17 @@ enum class Argument
 	IdentityEpoch,
 
 	// Cooperative worker exit proof, verified by the SYSTEM-side server.
-	ExitProof
+	ExitProof,
+
+	// 5.3.10 remote software uninstall (append only).
+	//   SoftwareJson  compact JSON array of installed programs, one message per
+	//                 chunk so a long list never exceeds one message.
+	//   SoftwareId    "<registry root>|<subkey>" of one installed program.
+	//   ChunkIndex / ChunkCount  position of this SoftwareJson part.
+	SoftwareJson,
+	SoftwareId,
+	ChunkIndex,
+	ChunkCount
 };
 
 inline FeatureMessage message( Command command )
@@ -458,6 +482,7 @@ inline QString internet()     { return QStringLiteral("internet"); }
 inline QString usb()          { return QStringLiteral("usb"); }
 inline QString uwf()          { return QStringLiteral("uwf"); }
 inline QString install()      { return QStringLiteral("install"); }
+inline QString uninstall()    { return QStringLiteral("uninstall"); }
 inline QString sync()         { return QStringLiteral("sync"); }
 inline QString remote()       { return QStringLiteral("remote"); }
 inline QString demo()         { return QStringLiteral("demo"); }

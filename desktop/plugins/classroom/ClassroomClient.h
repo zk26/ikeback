@@ -278,6 +278,10 @@ private:
 	QHash<QString, QPair<QString, QImage>> m_images;
 	QHash<QString, QString> m_requestedImages;
 	QHash<QString, QString> m_failedImages;
+	//! Transient (teacher refused) image fetch attempts per item, so a refusal
+	//! that keeps repeating eventually stops retrying without blacklisting on
+	//! the very first miss.
+	QHash<QString, int> m_imageRetries;
 	QTimer* m_actionTimer = nullptr;
 	bool m_actionPending = false;
 	QPoint m_dragPosition;

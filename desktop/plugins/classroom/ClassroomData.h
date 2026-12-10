@@ -57,6 +57,30 @@ private:
 	QJsonObject m_object;
 };
 
+//! One machine's in-flight chunked software list. Chunks from two scans
+//! must never be mixed, so every part is tagged with the scan's operationId.
+struct ClassroomSoftwareChunkBuffer
+{
+	QString operationId;
+	QMap<int, QString> chunks;
+	int chunkCount = 0;
+	qint64 updatedAtMs = 0;
+};
+
+//! Pure helpers for chunked software-list reassembly. Kept outside the master
+//! dialog so they can be unit-tested without widget dependencies.
+//! Adds one chunk to `buffers[ip]`. Returns true when a complete set from a
+//! single operationId is ready; `completeChunks` then holds index -> json.
+//! A new operationId (or chunk 0 of a new scan) drops the previous buffer.
+bool classroomAddSoftwareChunk( QMap<QString, ClassroomSoftwareChunkBuffer>& buffers,
+							   const QString& ip, const QString& operationId,
+							   int chunkIndex, int chunkCount, const QString& json,
+							   qint64 nowMs, qint64 timeoutMs,
+							   QMap<int, QString>* completeChunks );
+//! Drops buffers whose last update is older than `timeoutMs`.
+void classroomExpireSoftwareChunks( QMap<QString, ClassroomSoftwareChunkBuffer>& buffers,
+									qint64 nowMs, qint64 timeoutMs );
+
 
 class ClassroomStudent
 {

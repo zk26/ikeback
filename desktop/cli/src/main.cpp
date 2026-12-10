@@ -79,7 +79,9 @@ int main( int argc, char **argv )
 	}
 	if( arguments.count() == 3 && arguments.at( 1 ) == QLatin1String("--verify-exit-password") )
 	{
-		if( configuredAdminHash( expected ) == false ) { return 1; }
+		// Exit codes are part of the uninstaller contract: 1 = wrong password,
+		// 2 = cannot read the password file, 3 = no admin password configured.
+		if( configuredAdminHash( expected ) == false ) { return 3; }
 		QFile passwordFile( arguments.at( 2 ) );
 		if( passwordFile.open( QIODevice::ReadOnly ) == false ) { return 2; }
 		const auto bytes = passwordFile.readAll();

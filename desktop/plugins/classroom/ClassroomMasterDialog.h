@@ -100,8 +100,8 @@ public:
 	//! Runs one quick-tool action by its stable id (tool-bar button click).
 	bool runQuickTool( const QString& id, const ComputerControlInterfaceList& targets );
 	void startCheckInFromToolBar();
-	void beginLesson();
-	void endLesson();
+	bool beginLesson();
+	bool endLesson();
 	bool lessonActive() const { return m_currentLessonId.isEmpty() == false; }
 	const QStringList& activeTools() const { return m_activeTools; }
 	int settingsRevision() const { return m_settingsRevision; }
@@ -152,6 +152,14 @@ public:
 								 const QString& mode, bool enabled, bool success, const QString& detail );
 	//! 学生机真实安装回执，用于替代定时器误报完成。
 	void recordInstallResult( const QString& ip, bool success, const QString& detail );
+	//! 5.3.10 远程卸软件：学生机上报已装软件列表（分片）与逐条卸载回执。
+	void openUninstallDialog();
+	void recordSoftwareList( const QString& ip, const QString& host, const QString& json,
+							 int chunkIndex, int chunkCount, const QString& operationId,
+							 const QString& aliasIp = QString{} );
+	void recordUninstallResult( const QString& ip, const QString& host, const QString& softwareId,
+								const QString& name, bool success, const QString& detail,
+								const QString& operationId = QString{} );
 	//! 5.2.2: compact dialog with teacher operations and their results
 	//! ("did my protection command actually succeed?").
 	void openOperationLog();
@@ -277,7 +285,6 @@ private:
 	void refreshStatus();
 	void refreshMachines();
 
-	void startNewSession();
 	void generateKey();
 	void assignByIp();
 	void quickLoginByIp();
@@ -416,6 +423,10 @@ protected:
 	QTableWidget* m_checkInTable = nullptr;
 	QPushButton* m_protectionQuickButton = nullptr;
 	QPushButton* m_gatewayQuickButton = nullptr;
+	QPushButton* m_broadcastQuickButton = nullptr;
+	QPushButton* m_lockQuickButton = nullptr;
+	QPushButton* m_silenceQuickButton = nullptr;
+	QPushButton* m_muteQuickButton = nullptr;
 
 	// Quick tools tab (inserted as the first tab). Buttons no longer live here:
 	// the grouped actions are rendered by the Ikeback Master tool-bar menu.
@@ -479,4 +490,21 @@ protected:
 	QDialog* m_deployProgressDialog = nullptr;
 	QLabel* m_deployProgressLabel = nullptr;
 	QProgressBar* m_deployProgressBar = nullptr;
+
+	//! 5.3.10 远程卸软件：每台学生机最近一次上报的已装软件列表。
+	struct SoftwareEntry
+	{
+		QString id;
+		QString name;
+		QString version;
+		QString publisher;
+		bool silent = false;
+	};
+	QMap<QString, QVector<SoftwareEntry>> m_softwareByIp;
+	QMap<QString, QString> m_softwareHostByIp;
+	QMap<QString, ClassroomSoftwareChunkBuffer> m_softwareChunks;
+	QStringList m_softwareResults;
+	//! Bumped whenever m_softwareByIp or m_softwareResults changes, so an open
+	//! dialog can refresh without polling the maps themselves.
+	int m_softwareRevision = 0;
 };

@@ -634,10 +634,93 @@ void IkebackCore::initUi()
 			app->setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
 		}
 
-		app->setStyleSheet(QStringLiteral(
-							   "QToolButton:checked {background-color:#88ddff;}"
-							   "QToolTip {padding:5px; border:0px;}"
-							   ));
+		app->setStyleSheet( QStringLiteral( R"(
+			QToolButton:checked { background-color: #88ddff; }
+			QToolTip { padding: 5px; border: 0; }
+
+			QScrollBar:vertical { width: 10px; }
+			QScrollBar:horizontal { height: 10px; }
+			QScrollBar { background: transparent; border: 0; margin: 0; }
+			QScrollBar::handle {
+				background: palette(mid);
+				border: 2px solid transparent;
+				background-clip: padding;
+				border-radius: 5px;
+			}
+			QScrollBar::handle:vertical { min-height: 28px; }
+			QScrollBar::handle:horizontal { min-width: 28px; }
+			QScrollBar::handle:hover { background-color: palette(dark); }
+			QScrollBar::handle:pressed { background-color: palette(highlight); }
+			QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: 0; }
+			QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+			QAbstractScrollArea::corner { background: transparent; }
+
+			QSlider::groove:horizontal, QSlider::groove:vertical {
+				background: palette(midlight);
+				border-radius: 3px;
+			}
+			QSlider::groove:horizontal { height: 6px; }
+			QSlider::groove:vertical { width: 6px; }
+			QSlider::sub-page:horizontal, QSlider::add-page:vertical {
+				background: palette(highlight);
+				border-radius: 3px;
+			}
+			QSlider::handle {
+				background: palette(base);
+				border: 2px solid palette(highlight);
+				border-radius: 8px;
+			}
+			QSlider::handle:horizontal { width: 12px; margin: -5px 0; }
+			QSlider::handle:vertical { height: 12px; margin: 0 -5px; }
+			QSlider::handle:hover, QSlider::handle:pressed { background-color: palette(highlight); }
+			QSlider::handle:focus { border-color: palette(text); }
+			QSlider::sub-page:horizontal:disabled, QSlider::add-page:vertical:disabled { background: palette(mid); }
+			QSlider::handle:disabled { border-color: palette(mid); }
+
+			QSpinBox, QDoubleSpinBox {
+				background: palette(base);
+				color: palette(text);
+				border: 1px solid palette(mid);
+				border-radius: 6px;
+				padding: 3px 5px;
+				min-height: 24px;
+			}
+			QSpinBox:focus, QDoubleSpinBox:focus { border-color: palette(highlight); }
+			QSpinBox::up-button, QDoubleSpinBox::up-button {
+				subcontrol-origin: border;
+				subcontrol-position: top right;
+				width: 22px;
+				border: 0;
+				border-top-right-radius: 5px;
+				background: transparent;
+			}
+			QSpinBox::down-button, QDoubleSpinBox::down-button {
+				subcontrol-origin: border;
+				subcontrol-position: bottom right;
+				width: 22px;
+				border: 0;
+				border-bottom-right-radius: 5px;
+				background: transparent;
+			}
+			QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+			QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover { background: palette(midlight); }
+			QSpinBox::up-button:pressed, QSpinBox::down-button:pressed,
+			QDoubleSpinBox::up-button:pressed, QDoubleSpinBox::down-button:pressed { background: palette(alternate-base); }
+			QSpinBox::up-arrow, QDoubleSpinBox::up-arrow,
+			QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
+				image: none;
+				width: 0;
+				height: 0;
+				border-left: 4px solid transparent;
+				border-right: 4px solid transparent;
+			}
+			QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { border-bottom: 4px solid palette(text); }
+			QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { border-top: 4px solid palette(text); }
+			QSpinBox::up-arrow:off, QSpinBox::up-arrow:disabled,
+			QDoubleSpinBox::up-arrow:off, QDoubleSpinBox::up-arrow:disabled { border-bottom-color: palette(mid); }
+			QSpinBox::down-arrow:off, QSpinBox::down-arrow:disabled,
+			QDoubleSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:disabled { border-top-color: palette(mid); }
+		)" ) );
 
 		auto toolTipPalette = QToolTip::palette();
 		static const char* toolTipBackgroundColor = "#198cb3";

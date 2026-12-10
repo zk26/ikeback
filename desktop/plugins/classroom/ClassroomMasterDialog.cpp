@@ -240,7 +240,10 @@ ClassroomMasterDialog::ClassroomMasterDialog( IkebackMasterInterface& master,
 	connect( m_refreshTimer, &QTimer::timeout, this, [this]() {
 		refreshStatus();
 		synchronizeSettings();
-		if( ++m_refreshTicks % 6 == 0 ) { pushKey(); }
+		// pushKey carries the roster heartbeat that restarted student workers
+		// need for sign-in validation; skip it when no lesson is running and
+		// the key has not been configured, so idle classrooms stop broadcasting.
+		if( ++m_refreshTicks % 6 == 0 && ( lessonActive() || sessionKey().isEmpty() == false ) ) { pushKey(); }
 	} );
 	m_refreshTimer->start( 5000 );
 
@@ -638,7 +641,7 @@ void ClassroomMasterDialog::setupClassroomStatusBar()
 	m_classroomStateLabel->setObjectName( QStringLiteral("classroomStateBadge") );
 	m_classroomStateLabel->setAlignment( Qt::AlignCenter );
 	m_classroomStateLabel->setTextFormat( Qt::PlainText );
-	m_classroomStateLabel->setMinimumWidth( 96 );
+	m_classroomStateLabel->setMinimumWidth( 132 );
 	m_classroomStateLabel->setSizePolicy( QSizePolicy::Preferred, QSizePolicy::Fixed );
 	m_classroomStateLabel->setAccessibleName( tr( "课堂状态" ) );
 
@@ -1067,8 +1070,10 @@ void ClassroomMasterDialog::updateClassroomStatus()
 	}
 	else
 	{
+		// Not in a lesson is never "success": keep both branches in the warning
+		// colour so 保留工具 no longer reads as 课堂进行中.
 		m_classroomStateLabel->setText( m_activeTools.isEmpty() ? tr( "未上课" ) : tr( "未上课 · 工具保留" ) );
-		m_classroomStateLabel->setProperty( "state", m_activeTools.isEmpty() ? QStringLiteral("warning") : QStringLiteral("success") );
+		m_classroomStateLabel->setProperty( "state", QStringLiteral("warning") );
 	}
 	m_classroomStateLabel->style()->unpolish( m_classroomStateLabel );
 	m_classroomStateLabel->style()->polish( m_classroomStateLabel );
@@ -1178,7 +1183,9 @@ void ClassroomMasterDialog::closeActiveTools()
 
 void ClassroomMasterDialog::restoreActiveTools()
 {
-	for( const auto& tool : m_activeTools )
+	// runQuickTool() rewrites m_activeTools, so iterate over a copy.
+	const auto tools = m_activeTools;
+	for( const auto& tool : tools )
 	{
 		runQuickTool( tool, controlInterfaces() );
 	}
@@ -1598,7 +1605,9 @@ void ClassroomMasterDialog::showPage( const QString& pageName )
 {
 	if( pageName == QStringLiteral("levels") && m_scorePanel )
 	{
-		m_tabs->setCurrentWidget( m_scorePanel );
+		// The panel itself is wrapped in a scroll area, so the tab has to be
+		// selected by its page key instead of by the panel pointer.
+		showPage( QStringLiteral("score") );
 		QMetaObject::invokeMethod( m_scorePanel, "showRules" );
 		return;
 	}
@@ -1614,12 +1623,12 @@ void ClassroomMasterDialog::showPage( const QString& pageName )
 }
 
 
-void ClassroomMasterDialog::beginLesson()
+bool ClassroomMasterDialog::beginLesson()
 {
 	if( currentClassName().isEmpty() )
 	{
 		QMessageBox::warning( this, windowTitle(), tr( "请先创建或选择一个班级。" ) );
-		return;
+		return false;
 	}
 	if( lessonActive() )
 	{
@@ -1627,7 +1636,7 @@ void ClassroomMasterDialog::beginLesson()
 		show();
 		raise();
 		showPage( QStringLiteral("seats") );
-		return;
+		return true;
 	}
 	if( m_activeTools.isEmpty() == false )
 	{
@@ -1659,7 +1668,7 @@ void ClassroomMasterDialog::beginLesson()
 				tr( "无法锁定“%1”的积分账本，可能另一个教师端窗口正在使用它。请关闭其他窗口后重试。" )
 					.arg( currentClassName() ) );
 			setToolStatus( tr( "开始上课失败：积分账本正被其他窗口占用。" ) );
-			return;
+			return false;
 		}
 		if( book.load( currentClassName() ) == false )
 		{
@@ -1667,21 +1676,21 @@ void ClassroomMasterDialog::beginLesson()
 				tr( "无法加载“%1”的积分账本（文件：%2）。请检查数据目录权限后重试。" )
 					.arg( currentClassName(), book.filePath( currentClassName() ) ) );
 			setToolStatus( tr( "开始上课失败：无法加载积分账本。" ) );
-			return;
+			return false;
 		}
 		lessonId = book.ensureLesson( QDate::currentDate(), topic );
 		if( lessonId.isEmpty() == false && book.setActiveTools( lessonId, m_activeTools ) == false )
 		{
 			QMessageBox::warning( this, windowTitle(), tr( "无法保存本节课的课堂工具状态。" ) );
 			setToolStatus( tr( "开始上课失败：无法保存课堂工具状态。" ) );
-			return;
+			return false;
 		}
 	}
 	if( lessonId.isEmpty() )
 	{
 		QMessageBox::warning( this, windowTitle(), tr( "无法将课次保存到积分账本。" ) );
 		setToolStatus( tr( "开始上课失败：无法创建课次。" ) );
-		return;
+		return false;
 	}
 	setCurrentLesson( lessonId );
 	pushSettings();
@@ -1693,17 +1702,18 @@ void ClassroomMasterDialog::beginLesson()
 	raise();
 	showPage( QStringLiteral("seats") );
 	appendTeacherEvent( EventType::connection(), tr( "课堂已开始：%1" ).arg( currentClassName() ) );
+	return true;
 }
 
 
-void ClassroomMasterDialog::endLesson()
+bool ClassroomMasterDialog::endLesson()
 {
-	if( lessonActive() == false ) { return; }
+	if( lessonActive() == false ) { return false; }
 	const auto answer = QMessageBox::question( this, windowTitle(),
 		tr( "确认结束“%1”本节课吗？\n\n系统会保存本节课数据并退出课堂模式，已启用的课堂工具将保留。" )
 			.arg( currentClassName().isEmpty() ? tr( "当前班级" ) : currentClassName() ),
 		QMessageBox::Yes | QMessageBox::No, QMessageBox::No );
-	if( answer != QMessageBox::Yes ) { return; }
+	if( answer != QMessageBox::Yes ) { return false; }
 	{
 		ClassroomScoreBook book( dataDirectory() );
 		QLockFile lock( book.filePath( currentClassName() ) + QStringLiteral( ".lock" ) );
@@ -1714,7 +1724,7 @@ void ClassroomMasterDialog::endLesson()
 			book.finishLesson( m_currentLessonId ) == false )
 		{
 			QMessageBox::warning( this, windowTitle(), tr( "无法保存本节课的结束状态，课堂仍保持进行中。" ) );
-			return;
+			return false;
 		}
 	}
 	setCurrentLesson( {} );
@@ -1722,6 +1732,7 @@ void ClassroomMasterDialog::endLesson()
 	pushKey();
 	appendTeacherEvent( EventType::connection(), tr( "课堂已结束：%1" ).arg( currentClassName() ) );
 	setToolStatus( tr( "当前课堂已结束，已保留课堂工具，可返回监控模式。" ) );
+	return true;
 }
 
 
@@ -1740,12 +1751,6 @@ void ClassroomMasterDialog::startCheckInFromToolBar()
 			mainWindow->statusBar()->showMessage( tr( "已发起临时签到，不进入课堂模式。" ), 8000 );
 		}
 	}
-}
-
-
-void ClassroomMasterDialog::startNewSession()
-{
-	beginLesson();
 }
 
 
@@ -2025,6 +2030,22 @@ void ClassroomMasterDialog::lockAll( bool locked )
 	sendToAll( message );
 	appendTeacherEvent( locked ? EventType::lock() : EventType::unlock(),
 						locked ? tr( "已锁定全部学生" ) : tr( "已解锁全部学生" ) );
+	// Keep the seat toolbar's 锁屏/解锁 label in sync with the actual state,
+	// mirroring the bookkeeping runQuickTool() does for its own tools.
+	const auto previousTools = m_activeTools;
+	if( locked && m_activeTools.contains( QStringLiteral("other.lock") ) == false )
+	{
+		m_activeTools.append( QStringLiteral("other.lock") );
+	}
+	else if( locked == false )
+	{
+		m_activeTools.removeAll( QStringLiteral("other.lock") );
+	}
+	if( previousTools != m_activeTools )
+	{
+		updateActiveTools();
+		persistActiveTools();
+	}
 }
 
 
@@ -2222,6 +2243,7 @@ void ClassroomMasterDialog::setupAnalysisTab()
 
 	m_analysisHint = new QLabel( tr( "画像依据所选日期范围内的全部课次计算。"
 									 "越近的行为权重越高，因此建议层次会随多节课动态变化。" ), page );
+	m_analysisHint->setProperty( "role", QStringLiteral("hint") );
 	m_analysisHint->setWordWrap( true );
 	layout->addWidget( m_analysisHint );
 
@@ -2456,7 +2478,7 @@ void ClassroomMasterDialog::setupMonitorTab()
 		QDesktopServices::openUrl( QUrl::fromLocalFile( dataDirectory() ) );
 	} );
 
-	addPage( page, tr( "监控与锁屏" ) );
+	addPage( page, tr( "监控与保护" ) );
 }
 
 
@@ -3028,9 +3050,36 @@ void ClassroomMasterDialog::advanceDeploy()
 	}
 
 	case DeployPhase::WaitInstall:
-		if( ++m_deployWaitTicks >= 15 )
+		// Receipts normally drive this phase (see recordPackageResult); the timer
+		// is only a backstop. It must not fire while a machine is still
+		// installing, because re-enabling UWF and rebooting would discard the
+		// files we just deployed. Give slow machines the same budget as
+		// WaitVerify, and on expiry continue only with the machines that
+		// actually confirmed so an in-flight install is never wiped.
+		if( ++m_deployWaitTicks < 75 ) { break; }
 		{
 			m_deployInstallSummary = installSummaryText();
+			ComputerControlInterfaceList confirmed;
+			for( const auto& controlInterface : m_deployTargets )
+			{
+				if( m_deployReported.contains( ipOfInterface( controlInterface.data() ) ) )
+				{
+					confirmed.append( controlInterface );
+				}
+			}
+			const auto unconfirmed = m_deployTargets.size() - confirmed.size();
+			if( confirmed.isEmpty() )
+			{
+				finishDeploy( tr( "远程部署中止：超时仍没有学生机确认安装。为避免丢弃正在进行的安装，未恢复 UWF，请手动检查后重新开启。" ) );
+				break;
+			}
+			if( unconfirmed > 0 )
+			{
+				appendTeacherEvent( EventType::install(),
+					tr( "部署超时：%1 台未确认安装，已排除在 UWF 恢复与第二次重启之外。" ).arg( unconfirmed ) );
+			}
+			m_deployTargets = confirmed;
+			m_deployExpected = confirmed.size();
 			m_deployPhase = DeployPhase::EnableUwf;
 			m_deployWaitTicks = 0;
 		}
@@ -3131,6 +3180,286 @@ void ClassroomMasterDialog::recordInstallResult( const QString& ip, bool success
 		if( m_deployUwfFlow ) { m_deployPhase = DeployPhase::EnableUwf; }
 		else { finishDeploy( m_deployInstallSummary ); }
 	}
+}
+
+
+void ClassroomMasterDialog::recordSoftwareList( const QString& ip, const QString& host, const QString& json,
+												int chunkIndex, int chunkCount, const QString& operationId,
+												const QString& aliasIp )
+{
+	if( ip.isEmpty() ) { return; }
+	m_softwareHostByIp.insert( ip, host );
+
+	QMap<int, QString> completeChunks;
+	const auto nowMs = QDateTime::currentMSecsSinceEpoch();
+	// A machine that drops one part must not keep the teacher waiting forever.
+	constexpr qint64 AssembleTimeoutMs = 30 * 1000;
+	classroomExpireSoftwareChunks( m_softwareChunks, nowMs, AssembleTimeoutMs );
+	if( classroomAddSoftwareChunk( m_softwareChunks, ip, operationId, chunkIndex, chunkCount, json,
+								   nowMs, AssembleTimeoutMs, &completeChunks ) == false )
+	{
+		return;
+	}
+
+	const auto total = qMax( 1, chunkCount );
+	QVector<SoftwareEntry> entries;
+	for( int index = 0; index < total; ++index )
+	{
+		const auto document = QJsonDocument::fromJson( completeChunks.value( index ).toUtf8() );
+		for( const auto& value : document.array() )
+		{
+			const auto object = value.toObject();
+			SoftwareEntry entry;
+			entry.id = object.value( QStringLiteral("id") ).toString();
+			entry.name = object.value( QStringLiteral("name") ).toString();
+			entry.version = object.value( QStringLiteral("version") ).toString();
+			entry.publisher = object.value( QStringLiteral("publisher") ).toString();
+			entry.silent = object.value( QStringLiteral("silent") ).toBool();
+			if( entry.id.isEmpty() || entry.name.isEmpty() ) { continue; }
+			entries.append( entry );
+		}
+	}
+	// The teacher queries by the connection address; a multi-homed student may
+	// report a different IP, so both keys must resolve to the same list.
+	m_softwareByIp.insert( ip, entries );
+	if( aliasIp.isEmpty() == false && aliasIp != ip )
+	{
+		m_softwareByIp.insert( aliasIp, entries );
+		m_softwareHostByIp.insert( aliasIp, host );
+	}
+	if( host.isEmpty() == false && host != ip )
+	{
+		m_softwareByIp.insert( host, entries );
+	}
+	++m_softwareRevision;
+}
+
+
+void ClassroomMasterDialog::recordUninstallResult( const QString& ip, const QString& host,
+												   const QString& softwareId, const QString& name,
+												   bool success, const QString& detail,
+												   const QString& operationId )
+{
+	const auto machine = host.isEmpty() ? ip : host;
+	// A rejected uninstall may never learn the DisplayName; fall back to the
+	// registry subkey so the teacher can still tell which entry it was.
+	auto displayName = name.trimmed();
+	if( displayName.isEmpty() )
+	{
+		const auto separator = softwareId.indexOf( QLatin1Char('|') );
+		displayName = separator >= 0 ? softwareId.mid( separator + 1 ) : softwareId;
+	}
+	if( displayName.isEmpty() ) { displayName = tr( "未知软件" ); }
+	m_softwareResults.append( tr( "%1：%2 %3%4" )
+		.arg( machine, displayName,
+			  success ? tr( "已卸载" ) : tr( "卸载失败" ),
+			  detail.isEmpty() ? QString{} : tr( "（%1）" ).arg( detail ) ) );
+	while( m_softwareResults.size() > 50 ) { m_softwareResults.removeFirst(); }
+	++m_softwareRevision;
+	auto eventDetail = tr( "%1 卸载 %2：%3" ).arg( machine, displayName, success ? tr( "成功" ) : tr( "失败" ) );
+	if( operationId.isEmpty() == false ) { eventDetail += tr( " [%1]" ).arg( operationId ); }
+	appendTeacherEvent( EventType::uninstall(), eventDetail, ip );
+}
+
+
+void ClassroomMasterDialog::openUninstallDialog()
+{
+	const auto targets = toolTargets();
+	if( targets.isEmpty() )
+	{
+		QMessageBox::information( this, windowTitle(), tr( "没有在线学生机，请先确认学生端已连接。" ) );
+		return;
+	}
+
+	QDialog dialog( this );
+	dialog.setWindowTitle( tr( "远程卸软件" ) );
+	dialog.resize( 920, 580 );
+	auto* layout = new QVBoxLayout( &dialog );
+	layout->setContentsMargins( 14, 12, 14, 12 );
+	layout->setSpacing( 10 );
+
+	auto* search = new QLineEdit( &dialog );
+	search->setPlaceholderText( tr( "输入名称或发布者过滤，例如：游戏、腾讯" ) );
+	search->setClearButtonEnabled( true );
+	layout->addWidget( search );
+
+	auto* table = new QTableWidget( &dialog );
+	table->setColumnCount( 5 );
+	table->setHorizontalHeaderLabels( { tr( "软件" ), tr( "版本" ), tr( "发布者" ),
+										tr( "安装台数" ), tr( "静默卸载" ) } );
+	table->setSelectionBehavior( QAbstractItemView::SelectRows );
+	table->setSelectionMode( QAbstractItemView::ExtendedSelection );
+	table->setEditTriggers( QAbstractItemView::NoEditTriggers );
+	table->verticalHeader()->setVisible( false );
+	table->horizontalHeader()->setSectionResizeMode( 0, QHeaderView::Stretch );
+	for( int column = 1; column < 5; ++column )
+	{
+		table->horizontalHeader()->setSectionResizeMode( column, QHeaderView::ResizeToContents );
+	}
+	layout->addWidget( table, 1 );
+
+	auto* hint = new QLabel(
+		tr( "学生机启动时会自动上报已装软件。若目标机开启了 UWF 写保护，卸载结果会在重启后被还原，"
+			"建议先关闭 UWF 并重启后再卸载。" ), &dialog );
+	hint->setWordWrap( true );
+	hint->setProperty( "role", QStringLiteral("hint") );
+	layout->addWidget( hint );
+
+	auto* status = new QLabel( &dialog );
+	status->setWordWrap( true );
+	layout->addWidget( status );
+
+	auto* buttons = new QDialogButtonBox( &dialog );
+	auto* rescan = buttons->addButton( tr( "重新扫描" ), QDialogButtonBox::ActionRole );
+	auto* uninstall = buttons->addButton( tr( "卸载所选" ), QDialogButtonBox::AcceptRole );
+	buttons->addButton( QDialogButtonBox::Close );
+	layout->addWidget( buttons );
+
+	// The same program has a different registry entry on every machine, so the
+	// teacher picks one row and each machine receives its own id.
+	QMap<QString, QMap<QString, QString>> idByIpByKey;
+	int shownRevision = -1;
+	QString shownFilter;
+
+	const auto rebuild = [this, table, search, status, targets, &idByIpByKey, &shownRevision, &shownFilter]() {
+		const auto filter = search->text().trimmed();
+		if( shownRevision == m_softwareRevision && shownFilter == filter ) { return; }
+		shownRevision = m_softwareRevision;
+		shownFilter = filter;
+
+		QStringList selected;
+		for( const auto& index : table->selectionModel()->selectedRows() )
+		{
+			if( const auto* item = table->item( index.row(), 0 ) )
+			{
+				selected.append( item->data( Qt::UserRole ).toString() );
+			}
+		}
+
+		struct Aggregate
+		{
+			QString name;
+			QString version;
+			QString publisher;
+			bool silent = true;
+			QMap<QString, QString> idByIp;
+		};
+		QMap<QString, Aggregate> aggregates;
+		int machineCount = 0;
+		for( const auto& ip : targets )
+		{
+			const auto entries = m_softwareByIp.value( ip );
+			if( entries.isEmpty() ) { continue; }
+			++machineCount;
+			for( const auto& entry : entries )
+			{
+				if( filter.isEmpty() == false &&
+					entry.name.contains( filter, Qt::CaseInsensitive ) == false &&
+					entry.publisher.contains( filter, Qt::CaseInsensitive ) == false )
+				{
+					continue;
+				}
+				const auto key = entry.name.toCaseFolded() + QLatin1Char('\n') + entry.publisher.toCaseFolded();
+				auto& aggregate = aggregates[key];
+				aggregate.name = entry.name;
+				aggregate.version = entry.version;
+				aggregate.publisher = entry.publisher;
+				aggregate.silent = aggregate.silent && entry.silent;
+				aggregate.idByIp.insert( ip, entry.id );
+			}
+		}
+
+		idByIpByKey.clear();
+		table->setRowCount( aggregates.size() );
+		int row = 0;
+		for( auto it = aggregates.begin(); it != aggregates.end(); ++it, ++row )
+		{
+			idByIpByKey.insert( it.key(), it.value().idByIp );
+			auto* nameItem = new QTableWidgetItem( it.value().name );
+			nameItem->setData( Qt::UserRole, it.key() );
+			table->setItem( row, 0, nameItem );
+			table->setItem( row, 1, new QTableWidgetItem( it.value().version ) );
+			table->setItem( row, 2, new QTableWidgetItem( it.value().publisher ) );
+			table->setItem( row, 3, new QTableWidgetItem( QString::number( it.value().idByIp.size() ) ) );
+			table->setItem( row, 4, new QTableWidgetItem( it.value().silent ? tr( "是" ) : tr( "可能弹窗" ) ) );
+			if( selected.contains( it.key() ) ) { table->selectRow( row ); }
+		}
+
+		QString text = tr( "已收到 %1/%2 台学生机的软件列表，共 %3 项。" )
+			.arg( machineCount ).arg( targets.size() ).arg( aggregates.size() );
+		if( m_softwareResults.isEmpty() == false )
+		{
+			text += QLatin1Char('\n') + m_softwareResults.mid( m_softwareResults.size() - 3 ).join( QLatin1Char('\n') );
+		}
+		status->setText( text );
+	};
+
+	auto refreshTimer = new QTimer( &dialog );
+	refreshTimer->setInterval( 500 );
+	connect( refreshTimer, &QTimer::timeout, &dialog, rebuild );
+	refreshTimer->start();
+	connect( search, &QLineEdit::textChanged, &dialog, rebuild );
+
+	connect( rescan, &QPushButton::clicked, &dialog, [this, status, targets]() {
+		for( const auto& ip : targets )
+		{
+			sendToIp( ip, Classroom::message( Command::QuerySoftware ) );
+		}
+		status->setText( tr( "已请求 %1 台学生机重新扫描，请稍候…" ).arg( targets.size() ) );
+	} );
+
+	connect( uninstall, &QPushButton::clicked, &dialog, [this, table, status, &dialog, &idByIpByKey]() {
+		QStringList keys;
+		for( const auto& index : table->selectionModel()->selectedRows() )
+		{
+			if( const auto* item = table->item( index.row(), 0 ) )
+			{
+				keys.append( item->data( Qt::UserRole ).toString() );
+			}
+		}
+		if( keys.isEmpty() )
+		{
+			QMessageBox::information( &dialog, dialog.windowTitle(), tr( "请先选择要卸载的软件。" ) );
+			return;
+		}
+		int machineCount = 0;
+		for( const auto& key : keys )
+		{
+			machineCount = qMax( machineCount, idByIpByKey.value( key ).size() );
+		}
+		const auto answer = QMessageBox::question( &dialog, dialog.windowTitle(),
+			tr( "将在最多 %1 台学生机上卸载所选的 %2 项软件，且无法撤销。确定继续吗？" )
+				.arg( machineCount ).arg( keys.size() ),
+			QMessageBox::Yes | QMessageBox::No, QMessageBox::No );
+		if( answer != QMessageBox::Yes ) { return; }
+
+		const auto operationId = QUuid::createUuid().toString( QUuid::WithoutBraces );
+		int sent = 0;
+		for( const auto& key : keys )
+		{
+			const auto idByIp = idByIpByKey.value( key );
+			for( auto it = idByIp.begin(); it != idByIp.end(); ++it )
+			{
+				auto message = Classroom::message( Command::UninstallSoftware );
+				message.addArgument( Argument::SoftwareId, it.value() )
+					   .addArgument( Argument::OperationId, operationId );
+				sendToIp( it.key(), message );
+				++sent;
+			}
+		}
+		appendTeacherEvent( EventType::uninstall(), tr( "远程卸载已下发：%1 项软件，%2 条指令" )
+			.arg( keys.size() ).arg( sent ) );
+		status->setText( tr( "已下发 %1 条卸载指令，等待学生机回执…" ).arg( sent ) );
+	} );
+
+	connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
+
+	for( const auto& ip : targets )
+	{
+		sendToIp( ip, Classroom::message( Command::QuerySoftware ) );
+	}
+	rebuild();
+	dialog.exec();
 }
 
 
@@ -3429,6 +3758,27 @@ void ClassroomMasterDialog::refreshQuickToggles()
 		m_gatewayQuickButton->setText( m_gatewayBlocked ? tr( "允许上网" ) : tr( "禁止上网" ) );
 		m_gatewayQuickButton->setEnabled( m_internetBlockRequestId.isEmpty() );
 	}
+	// The seat buttons must mirror m_activeTools, otherwise a label set only in
+	// its own click handler keeps showing the pre-lesson state and a click on
+	// "锁屏" would actually unlock the class.
+	if( m_broadcastQuickButton )
+	{
+		m_broadcastQuickButton->setText( m_activeTools.contains( QStringLiteral("broadcast.all") ) ?
+											 tr( "停止广播" ) : tr( "屏幕广播" ) );
+	}
+	if( m_lockQuickButton )
+	{
+		m_lockQuickButton->setText( m_activeTools.contains( QStringLiteral("other.lock") ) ?
+										tr( "解锁" ) : tr( "锁屏" ) );
+	}
+	if( m_silenceQuickButton )
+	{
+		m_silenceQuickButton->setText( m_silenceShown ? tr( "关闭肃静" ) : tr( "肃静页" ) );
+	}
+	if( m_muteQuickButton )
+	{
+		m_muteQuickButton->setText( m_muted ? tr( "取消静音" ) : tr( "静音" ) );
+	}
 }
 
 
@@ -3479,12 +3829,9 @@ void ClassroomMasterDialog::setClientProtection( bool enabled )
 	sendToTargets( exitMessage );
 	sendToTargets( uninstallMessage );
 
-	auto object = settingsJson();
-	object.insert( SettingKey::exitProtection(), enabled );
-	m_settings.setObject( object );
-	persistSettings();
-	if( m_exitProtection ) { m_exitProtection->setChecked( enabled ); }
-
+	// The persisted setting and the checkbox are updated in
+	// finishProtectionRequest() once receipts arrive, so a request that fails
+	// on every machine cannot leave the console claiming protection is on.
 	setToolStatus( enabled
 		? tr( "正在为 %1 台学生机开启退出与卸载保护，等待执行回执…" ).arg( targets.size() )
 		: tr( "正在为 %1 台学生机解除退出与卸载保护，等待执行回执…" ).arg( targets.size() ) );
@@ -3550,7 +3897,18 @@ void ClassroomMasterDialog::finishProtectionRequest( const QString& operationId,
 		text += tr( "\n未回执学生机可能离线，或 Worker 尚未启动。" );
 	}
 	setToolStatus( text );
-	if( failed == 0 && missing == 0 ) { m_protectionOn = enabled; }
+	// Derive the runtime flag from what actually happened on the student side:
+	// a single confirmed machine already means protection is live, so the toggle
+	// must not stay inverted just because one machine timed out.
+	if( succeeded > 0 )
+	{
+		m_protectionOn = enabled;
+		auto object = settingsJson();
+		object.insert( SettingKey::exitProtection(), enabled );
+		m_settings.setObject( object );
+		persistSettings();
+		if( m_exitProtection ) { m_exitProtection->setChecked( enabled ); }
+	}
 	m_protectionRequestId.clear();
 	m_protectionPending.clear();
 	m_protectionSucceeded.clear();
@@ -4297,7 +4655,15 @@ void ClassroomMasterDialog::broadcastShopState( const QString& className )
 	const auto targetClass = className.isEmpty() ? currentClassName() : className;
 	if( targetClass.isEmpty() ) { return; }
 	ClassroomShopBook book( dataDirectory() );
-	if( book.load( targetClass ) == false ) { return; }
+	if( book.load( targetClass ) == false )
+	{
+		// Failing silently leaves every student on a stale catalog while the
+		// teacher believes the change was published.
+		appendTeacherEvent( EventType::shop(),
+			tr( "商城状态广播失败：无法读取 %1 的商城数据。" ).arg( targetClass ) );
+		setToolStatus( tr( "商城状态广播失败：无法读取 %1 的商城数据，学生端商城可能不是最新。" ).arg( targetClass ) );
+		return;
+	}
 	auto message = Classroom::message( Command::ShopState );
 	message.addArgument( Argument::ClassName, targetClass );
 	message.addArgument( Argument::ShopJson,
@@ -4559,7 +4925,7 @@ void ClassroomMasterDialog::setupToolsTab()
 		{ QStringLiteral("score.m5"), QStringLiteral("-5"), [this]() { scoreWholeClass( -5 ); } },
 		{ QStringLiteral("shop.open"), tr( "积分商城" ), [this]() {
 			// 打开控制台并直达商城页签：上架商品、发起竞拍都在那里。
-			if( m_shopPanel ) { m_tabs->setCurrentWidget( m_shopPanel->parentWidget() ); }
+			showPage( QStringLiteral("shop") );
 		} } } );
 
 	// Check-in has its own button on the Ikeback tool bar, so it is deliberately
@@ -4578,6 +4944,9 @@ void ClassroomMasterDialog::setupToolsTab()
 
 	group( tr( "远程装软件" ), QStringLiteral(":/classroom/icons/remote-install.png"), {
 		{ QStringLiteral("remote.install"), tr( "远程装软件" ), [this]() { deployInstaller(); } } } );
+
+	group( tr( "远程卸软件" ), QStringLiteral(":/classroom/icons/remote-install.png"), {
+		{ QStringLiteral("remote.uninstall"), tr( "远程卸软件" ), [this]() { openUninstallDialog(); } } } );
 
 	auto* toolbarHint = new QLabel(
 		tr( "所有动作都可直接在主工具栏上点击（图标下方有名称）。"
@@ -4741,7 +5110,9 @@ void ClassroomMasterDialog::setupSeatTab()
 		button->setObjectName( QStringLiteral("classroomQuickAction") );
 		button->setProperty( "secondary", !primary );
 		button->setMinimumWidth( 96 );
-		QObject::connect( button, &QPushButton::clicked, button, run );
+		// An empty run leaves the button unconnected, so a caller that needs the
+		// button pointer for its own handler does not get a dead extra connection.
+		if( run ) { QObject::connect( button, &QPushButton::clicked, button, run ); }
 		m_seatQuickActions.append( button );
 		return button;
 	};
@@ -4752,53 +5123,51 @@ void ClassroomMasterDialog::setupSeatTab()
 	auto* checkInButton = addAction( 0, 0, tr( "点名" ),
 		[this]() { startCheckInFromToolBar(); }, true );
 	checkInButton->setToolTip( tr( "发起全班签到，学生在客户端填写姓名后确认。" ) );
-	auto* broadcastButton = addAction( 0, 2, tr( "屏幕广播" ), []() {} );
-	broadcastButton->setToolTip( tr( "向全班广播教师屏幕；广播过程中再次点击即可停止。" ) );
-	QObject::connect( broadcastButton, &QPushButton::clicked, broadcastButton,
-		[this, quick, broadcastButton]() {
-			const auto broadcasting = m_activeTools.contains( QStringLiteral("broadcast.all") );
-			if( quick( broadcasting ? QStringLiteral("broadcast.stop") : QStringLiteral("broadcast.all") ) )
-			{
-				broadcastButton->setText( broadcasting ? tr( "屏幕广播" ) : tr( "停止广播" ) );
-			}
+	m_broadcastQuickButton = addAction( 0, 2, tr( "屏幕广播" ), {} );
+	m_broadcastQuickButton->setToolTip( tr( "向全班广播教师屏幕；广播过程中再次点击即可停止。" ) );
+	QObject::connect( m_broadcastQuickButton, &QPushButton::clicked, m_broadcastQuickButton,
+		[this, quick]() {
+			quick( m_activeTools.contains( QStringLiteral("broadcast.all") ) ?
+					   QStringLiteral("broadcast.stop") : QStringLiteral("broadcast.all") );
+			refreshQuickToggles();
 		} );
-	auto* lockButton = addAction( 0, 3, tr( "锁屏" ), []() {} );
-	lockButton->setToolTip( tr( "锁定全班学生屏幕；再次点击可解锁。" ) );
-	QObject::connect( lockButton, &QPushButton::clicked, lockButton,
-		[this, quick, lockButton]() mutable {
-			const auto locked = m_activeTools.contains( QStringLiteral("other.lock") ) == false;
-			if( quick( locked ? QStringLiteral("other.lock") : QStringLiteral("other.unlock") ) )
-			{
-				lockButton->setText( locked ? tr( "解锁" ) : tr( "锁屏" ) );
-			}
+	m_lockQuickButton = addAction( 0, 3, tr( "锁屏" ), {} );
+	m_lockQuickButton->setToolTip( tr( "锁定全班学生屏幕；再次点击可解锁。" ) );
+	QObject::connect( m_lockQuickButton, &QPushButton::clicked, m_lockQuickButton,
+		[this, quick]() {
+			quick( m_activeTools.contains( QStringLiteral("other.lock") ) ?
+					   QStringLiteral("other.unlock") : QStringLiteral("other.lock") );
+			refreshQuickToggles();
 		} );
 	auto* wholeClassScoreButton = addAction( 0, 4, tr( "全班 +1" ), [this]() { scoreWholeClass( 1 ); } );
 	wholeClassScoreButton->setToolTip( tr( "为全班学生增加 1 分，并记录本次加分原因。" ) );
 
-	m_protectionQuickButton = addAction( 1, 0, m_protectionOn ? tr( "解除保护" ) : tr( "保护" ), []() {} );
+	m_protectionQuickButton = addAction( 1, 0, m_protectionOn ? tr( "解除保护" ) : tr( "保护" ), {} );
 	m_protectionQuickButton->setToolTip( tr( "切换学生端退出保护状态。" ) );
 	QObject::connect( m_protectionQuickButton, &QPushButton::clicked, m_protectionQuickButton, [this, quick]() {
 		quick( m_protectionOn ? QStringLiteral("protection.off") : QStringLiteral("protection.on") );
 		refreshQuickToggles();
 	} );
-	m_gatewayQuickButton = addAction( 1, 1, m_gatewayBlocked ? tr( "允许上网" ) : tr( "禁止上网" ), []() {} );
+	m_gatewayQuickButton = addAction( 1, 1, m_gatewayBlocked ? tr( "允许上网" ) : tr( "禁止上网" ), {} );
 	m_gatewayQuickButton->setToolTip( tr( "切换全班学生的网络访问状态。" ) );
 	QObject::connect( m_gatewayQuickButton, &QPushButton::clicked, m_gatewayQuickButton, [this, quick]() {
 		quick( m_gatewayBlocked ? QStringLiteral("gateway.enable") : QStringLiteral("gateway.disable") );
 		refreshQuickToggles();
 	} );
-	auto* silenceButton = addAction( 1, 2, tr( "肃静页" ), []() {} );
-	silenceButton->setToolTip( tr( "在学生端显示或关闭肃静提示页。" ) );
-	QObject::connect( silenceButton, &QPushButton::clicked, silenceButton, [this, quick, silenceButton]() {
-		quick( m_silenceShown ? QStringLiteral("silence.hide") : QStringLiteral("silence.toggle") );
-		silenceButton->setText( m_silenceShown ? tr( "关闭肃静" ) : tr( "肃静页" ) );
-	} );
-	auto* muteButton = addAction( 1, 3, tr( "静音" ), []() {} );
-	muteButton->setToolTip( tr( "静音或恢复全班学生设备音量。" ) );
-	QObject::connect( muteButton, &QPushButton::clicked, muteButton, [this, quick, muteButton]() {
-		quick( m_muted ? QStringLiteral("other.unmute") : QStringLiteral("other.mute") );
-		muteButton->setText( m_muted ? tr( "取消静音" ) : tr( "静音" ) );
-	} );
+	m_silenceQuickButton = addAction( 1, 2, tr( "肃静页" ), {} );
+	m_silenceQuickButton->setToolTip( tr( "在学生端显示或关闭肃静提示页。" ) );
+	QObject::connect( m_silenceQuickButton, &QPushButton::clicked, m_silenceQuickButton,
+		[this, quick]() {
+			quick( m_silenceShown ? QStringLiteral("silence.hide") : QStringLiteral("silence.toggle") );
+			refreshQuickToggles();
+		} );
+	m_muteQuickButton = addAction( 1, 3, tr( "静音" ), {} );
+	m_muteQuickButton->setToolTip( tr( "静音或恢复全班学生设备音量。" ) );
+	QObject::connect( m_muteQuickButton, &QPushButton::clicked, m_muteQuickButton,
+		[this, quick]() {
+			quick( m_muted ? QStringLiteral("other.unmute") : QStringLiteral("other.mute") );
+			refreshQuickToggles();
+		} );
 	auto* clearButton = addAction( 1, 4, tr( "清空签到" ), [this]() {
 		const auto answer = QMessageBox::question( this, windowTitle(),
 			tr( "确认清空本次签到记录吗？此操作不会删除学生名册。" ),
@@ -4896,7 +5265,6 @@ void ClassroomMasterDialog::setupSeatTab()
 														  tr( "原因" ), tr( "时间" ) } );
 	m_checkInTable->horizontalHeader()->setSectionResizeMode( QHeaderView::Stretch );
 	m_checkInTable->setEditTriggers( QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed );
-	m_checkInTable->setMaximumHeight( 210 );
 	m_checkInTable->setVisible( false );
 	layout->addWidget( m_checkInTable, 1 );
 
@@ -5180,7 +5548,7 @@ void ClassroomMasterDialog::refreshCheckIn()
 					  .arg( counts[ClassroomAttendance::Present] ).arg( counts[ClassroomAttendance::Absent] )
 					  .arg( counts[ClassroomAttendance::Late] ).arg( counts[ClassroomAttendance::Leave] )
 					  .arg( counts[ClassroomAttendance::Custom] ).arg( rows )
-				: tr( "尚未开始签到。" ) );
+				: ( m_currentLessonId.isEmpty() ? tr( "点击“开始上课”后才能登记考勤。" ) : tr( "尚未开始签到。" ) ) );
 	}
 }
 

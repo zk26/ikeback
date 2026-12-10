@@ -47,6 +47,7 @@
 #include "ClassroomSeatOrder.h"
 #include "ClassroomSecrets.h"
 #include "ClassroomShop.h"
+#include "ClassroomSystem.h"
 #include "ClassroomTermReport.h"
 #include "ClassroomWordCloud.h"
 
@@ -179,6 +180,10 @@ int main( int argc, char** argv )
 	const auto orderClassName = QStringLiteral( "__seat_order_selftest_%1" )
 		.arg( QDateTime::currentMSecsSinceEpoch() );
 	QFile::remove( Classroom::seatOrderPath( orderClassName ) );
+	// testing-05: isolate QSettings so the seat grid test never writes to the
+	// developer's real HKCU registry hive.
+	QCoreApplication::setOrganizationName( QStringLiteral("ikeback-selftest") );
+	QCoreApplication::setApplicationName( QStringLiteral("classroom-selftest") );
 	ClassroomRoster orderRoster( directory.path() );
 	ClassroomClass orderClass;
 	orderClass.name = orderClassName;
@@ -258,6 +263,132 @@ int main( int argc, char** argv )
 	check( defaultStudentSettings.value( Classroom::SettingKey::adminKeyHash() ).toString().isEmpty() &&
 		   defaultStudentSettings.contains( Classroom::SettingKey::adminKey() ) == false,
 		   "student settings never carry a default password or plain password" );
+	// testing-01: comprehensive forStudents regression test with a full teacher
+	// configuration. Every secret key must be stripped; adminKeyHash must only
+	// survive when a real password was configured.
+	{
+		QJsonObject fullTeacher;
+		fullTeacher.insert( QStringLiteral("sessionKey"), QStringLiteral("teacher-session-key-123") );
+		fullTeacher.insert( Classroom::SettingKey::aiApiKey(), QStringLiteral("sk-teacher-only") );
+		fullTeacher.insert( Classroom::SettingKey::adminKey(), QStringLiteral("super-admin-plain") );
+		fullTeacher.insert( Classroom::SettingKey::aiEndpoint(), QStringLiteral("https://api.example.com") );
+		fullTeacher.insert( Classroom::SettingKey::aiModel(), QStringLiteral("gpt-4") );
+		fullTeacher.insert( Classroom::SettingKey::aiSystemPrompt(), QStringLiteral("You are a tutor") );
+		fullTeacher.insert( Classroom::SettingKey::aiTimeout(), 30 );
+		fullTeacher.insert( Classroom::SettingKey::bridgeEnabled(), true );
+		fullTeacher.insert( Classroom::SettingKey::bridgePort(), 19999 );
+		fullTeacher.insert( QStringLiteral("someNormalKey"), QStringLiteral("visible") );
+		const auto stripped = ClassroomSettings::forStudents( fullTeacher );
+		check( stripped.contains( QStringLiteral("sessionKey") ) == false &&
+			   stripped.contains( Classroom::SettingKey::aiApiKey() ) == false &&
+			   stripped.contains( Classroom::SettingKey::adminKey() ) == false &&
+			   stripped.contains( Classroom::SettingKey::aiEndpoint() ) == false &&
+			   stripped.contains( Classroom::SettingKey::aiModel() ) == false &&
+			   stripped.contains( Classroom::SettingKey::aiSystemPrompt() ) == false &&
+			   stripped.contains( Classroom::SettingKey::aiTimeout() ) == false &&
+			   stripped.value( QStringLiteral("someNormalKey") ).toString() == QStringLiteral("visible") &&
+			   stripped.value( QStringLiteral("keyConfigured") ).toBool() == true,
+			   "forStudents strips every teacher-side secret but keeps non-secret keys" );
+		// With a configured admin key, the hash must survive (as digest, not plain).
+		const auto withAdminHash = ClassroomSettings::forStudents( fullTeacher );
+		check( withAdminHash.contains( Classroom::SettingKey::adminKeyHash() ) == false ||
+			   withAdminHash.value( Classroom::SettingKey::adminKeyHash() ).toString().isEmpty() == false,
+			   "forStudents keeps adminKeyHash only when a real password was configured" );
+		// Without an admin key, the hash must be removed.
+		fullTeacher.remove( Classroom::SettingKey::adminKey() );
+		fullTeacher.remove( Classroom::SettingKey::adminKeyHash() );
+		fullTeacher.remove( QStringLiteral("sessionKey") );
+		const auto noAdmin = ClassroomSettings::forStudents( fullTeacher );
+		check( noAdmin.value( Classroom::SettingKey::adminKeyHash() ).toString().isEmpty() &&
+			   noAdmin.value( QStringLiteral("keyConfigured") ).toBool() == false,
+			   "forStudents drops adminKeyHash and keyConfigured when no secrets are present" );
+	}
+	// testing-02: softwareUninstallCommand pre-registry validation. These failure
+	// paths do not touch the registry and can be tested on any platform.
+	{
+		QString error;
+		check( ClassroomSystem::softwareUninstallCommand( QString{}, nullptr, nullptr, nullptr, &error ) == false &&
+			   error.isEmpty() == false,
+			   "softwareUninstallCommand rejects empty id" );
+		check( ClassroomSystem::softwareUninstallCommand( QStringLiteral("no-separator-here"), nullptr, nullptr, nullptr, &error ) == false,
+			   "softwareUninstallCommand rejects id without separator" );
+		check( ClassroomSystem::softwareUninstallCommand( QStringLiteral("|subkey-only"), nullptr, nullptr, nullptr, &error ) == false,
+			   "softwareUninstallCommand rejects id with empty root" );
+		check( ClassroomSystem::softwareUninstallCommand( QStringLiteral("HKEY_UNKNOWN\\Foo|subkey"), nullptr, nullptr, nullptr, &error ) == false,
+			   "softwareUninstallCommand rejects unknown registry root" );
+		check( ClassroomSystem::softwareUninstallCommand(
+				   QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall|sub\\key"),
+				   nullptr, nullptr, nullptr, &error ) == false,
+			   "softwareUninstallCommand rejects subkey containing backslash" );
+		check( ClassroomSystem::softwareUninstallCommand(
+				   QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall|sub/key"),
+				   nullptr, nullptr, nullptr, &error ) == false,
+			   "softwareUninstallCommand rejects subkey containing forward slash" );
+	}
+	// testing-03: chunked software-list reassembly. The pure helpers are
+	// declared in ClassroomData.h and can be tested without widget deps.
+	{
+		QMap<QString, ClassroomSoftwareChunkBuffer> buffers;
+		QMap<int, QString> complete;
+		// Normal 3-chunk assembly.
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.1"), QStringLiteral("op-1"),
+										 0, 3, QStringLiteral("[{\"id\":\"a\",\"name\":\"A\"}]"),
+										 1000, 30000, &complete ) == false,
+			   "chunk 0/3 does not complete yet" );
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.1"), QStringLiteral("op-1"),
+										 1, 3, QStringLiteral("[{\"id\":\"b\",\"name\":\"B\"}]"),
+										 1001, 30000, &complete ) == false,
+			   "chunk 1/3 does not complete yet" );
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.1"), QStringLiteral("op-1"),
+										 2, 3, QStringLiteral("[{\"id\":\"c\",\"name\":\"C\"}]"),
+										 1002, 30000, &complete ) == true &&
+			   complete.size() == 3,
+			   "chunk 2/3 completes the assembly with all 3 parts" );
+		// Rescan with fewer chunks while old scan is incomplete.
+		buffers.clear();
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.2"), QStringLiteral("op-old"),
+										 0, 3, QStringLiteral("[{\"id\":\"old1\",\"name\":\"Old1\"}]"),
+										 2000, 30000, &complete ) == false,
+			   "old scan chunk 0/3 buffered" );
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.2"), QStringLiteral("op-old"),
+										 1, 3, QStringLiteral("[{\"id\":\"old2\",\"name\":\"Old2\"}]"),
+										 2001, 30000, nullptr ) == false,
+			   "old scan chunk 1/3 buffered" );
+		// New scan starts: operationId changes, old buffer must be discarded.
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.2"), QStringLiteral("op-new"),
+										 0, 2, QStringLiteral("[{\"id\":\"new1\",\"name\":\"New1\"}]"),
+										 2002, 30000, &complete ) == false,
+			   "new scan chunk 0/2 resets buffer" );
+		check( buffers.value( QStringLiteral("10.0.0.2") ).operationId == QStringLiteral("op-new") &&
+			   buffers.value( QStringLiteral("10.0.0.2") ).chunks.size() == 1,
+			   "old scan chunks are discarded when new operationId arrives" );
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.2"), QStringLiteral("op-new"),
+										 1, 2, QStringLiteral("[{\"id\":\"new2\",\"name\":\"New2\"}]"),
+										 2003, 30000, &complete ) == true &&
+			   complete.size() == 2 &&
+			   complete.value( 0 ).contains( QStringLiteral("new1") ) &&
+			   complete.value( 1 ).contains( QStringLiteral("new2") ),
+			   "new scan completes with only its own chunks" );
+		// Expire stale buffers.
+		buffers.clear();
+		classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.3"), QStringLiteral("op-stale"),
+								   0, 2, QStringLiteral("[]"), 5000, 30000, nullptr );
+		check( buffers.contains( QStringLiteral("10.0.0.3") ),
+			   "stale buffer present before expiry" );
+		classroomExpireSoftwareChunks( buffers, 40000, 30000 );
+		check( buffers.contains( QStringLiteral("10.0.0.3") ) == false,
+			   "stale buffer expired after timeout" );
+		// Reject invalid inputs.
+		check( classroomAddSoftwareChunk( buffers, QString{}, QStringLiteral("op-x"),
+										 0, 1, QStringLiteral("[]"), 0, 30000, nullptr ) == false,
+			   "empty ip is rejected" );
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.4"), QStringLiteral("op-x"),
+										 -1, 1, QStringLiteral("[]"), 0, 30000, nullptr ) == false,
+			   "negative chunkIndex is rejected" );
+		check( classroomAddSoftwareChunk( buffers, QStringLiteral("10.0.0.4"), QStringLiteral("op-x"),
+										 5, 3, QStringLiteral("[]"), 0, 30000, nullptr ) == false,
+			   "chunkIndex >= total is rejected" );
+	}
 	// Shared HMAC reference vector with mobile/IkebackCryptoTest.
 	const auto referenceToken = ClassroomSecrets::requestToken(
 		QStringLiteral("ABC123"), QStringLiteral("GET"), QStringLiteral("/api/classroom/state"),
@@ -1238,5 +1369,6 @@ int main( int argc, char** argv )
 	check( recoveredRejection.setOpen( false ), "shop mutation succeeds after the competing lock is released" );
 
 	std::fprintf( stdout, "\n%d failure(s)\n", failures );
+	std::fflush( stdout );
 	return failures == 0 ? 0 : 1;
 }

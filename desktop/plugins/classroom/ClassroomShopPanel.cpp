@@ -62,6 +62,7 @@ ClassroomShopPanel::ClassroomShopPanel( const QString& dataDirectory, ClassroomR
 	auto* layout = new QVBoxLayout( this );
 
 	m_statusLabel = new QLabel( tr( "积分就是货币：兑换与竞拍成交都会记入积分册；学生只能使用超过 80 分的部分。" ), this );
+	m_statusLabel->setProperty( "role", QStringLiteral("hint") );
 	m_statusLabel->setWordWrap( true );
 	layout->addWidget( m_statusLabel );
 
@@ -180,6 +181,7 @@ void ClassroomShopPanel::refresh()
 void ClassroomShopPanel::setupProductsCard()
 {
 	auto* card = new QWidget( this );
+	card->setProperty( "shopCard", true );
 	auto* layout = new QVBoxLayout( card );
 
 	m_openLabel = new QLabel( card );
@@ -231,6 +233,7 @@ void ClassroomShopPanel::setupProductsCard()
 void ClassroomShopPanel::setupAuctionCard()
 {
 	auto* card = new QWidget( this );
+	card->setProperty( "shopCard", true );
 	auto* layout = new QVBoxLayout( card );
 	layout->addWidget( new QLabel( tr( "竞拍区（价高者得：结束时给最高出价者按成交价扣积分）" ), card ) );
 
@@ -266,6 +269,7 @@ void ClassroomShopPanel::setupAuctionCard()
 void ClassroomShopPanel::setupRedemptionCard()
 {
 	auto* card = new QWidget( this );
+	card->setProperty( "shopCard", true );
 	auto* layout = new QVBoxLayout( card );
 	layout->addWidget( new QLabel( tr( "发货队列（兑换与竞拍成交都会出现在这里）" ), card ) );
 
@@ -444,18 +448,21 @@ void ClassroomShopPanel::editProduct()
 	}
 	const auto* existing = m_book.product( productId );
 	if( existing == nullptr ) { return; }
+	// Copy before the nested event loop: a student redeem during dialog.exec()
+	// reloads the book and invalidates pointers into it.
+	auto product = *existing;
 
 	QDialog dialog( this );
 	dialog.setWindowTitle( tr( "编辑商品" ) );
 	auto* form = new QFormLayout( &dialog );
-	auto* nameEdit = new QLineEdit( existing->name, &dialog );
+	auto* nameEdit = new QLineEdit( product.name, &dialog );
 	auto* priceSpin = new QSpinBox( &dialog );
 	priceSpin->setRange( 0, static_cast<int>( ClassroomShopBook::MaxPrice ) );
-	priceSpin->setValue( existing->price );
+	priceSpin->setValue( product.price );
 	auto* stockSpin = new QSpinBox( &dialog );
 	stockSpin->setRange( 0, static_cast<int>( ClassroomShopBook::MaxStock ) );
-	stockSpin->setValue( existing->stock );
-	auto* descriptionEdit = new QLineEdit( existing->description, &dialog );
+	stockSpin->setValue( product.stock );
+	auto* descriptionEdit = new QLineEdit( product.description, &dialog );
 	form->addRow( tr( "商品名称：" ), nameEdit );
 	form->addRow( tr( "价格（积分）：" ), priceSpin );
 	form->addRow( tr( "库存：" ), stockSpin );
@@ -466,7 +473,6 @@ void ClassroomShopPanel::editProduct()
 	connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
 	if( dialog.exec() != QDialog::Accepted ) { return; }
 
-	auto product = *existing;
 	product.name = nameEdit->text();
 	product.price = priceSpin->value();
 	product.stock = stockSpin->value();
@@ -517,13 +523,14 @@ void ClassroomShopPanel::toggleProductListed()
 	const auto* product = m_book.product( productId );
 	if( product == nullptr ) { return; }
 	const auto wasListed = product->listed;
+	const auto productName = product->name;
 	if( m_book.setProductListed( productId, wasListed == false ) == false )
 	{
 		QMessageBox::warning( this, windowTitle(), tr( "保存失败，请重试。" ) );
 		return;
 	}
-	appendShopEvent( wasListed ? tr( "下架商品：%1" ).arg( product->name )
-							   : tr( "上架商品：%1" ).arg( product->name ), {}, {} );
+	appendShopEvent( wasListed ? tr( "下架商品：%1" ).arg( productName )
+							   : tr( "上架商品：%1" ).arg( productName ), {}, {} );
 	Q_EMIT shopChanged();
 	refresh();
 }
@@ -534,15 +541,18 @@ void ClassroomShopPanel::setProductStock()
 	const auto productId = currentProductId();
 	const auto* product = m_book.product( productId );
 	if( product == nullptr ) { return; }
+	// Snapshot before the input dialog: its nested event loop can reload the book.
+	const auto productName = product->name;
+	const auto previousStock = product->stock;
 	const auto stock = QInputDialog::getInt( this, tr( "设置库存" ),
-		tr( "「%1」库存：" ).arg( product->name ), product->stock, 0,
+		tr( "「%1」库存：" ).arg( productName ), previousStock, 0,
 		static_cast<int>( ClassroomShopBook::MaxStock ), 1 );
-	if( m_book.adjustStock( productId, stock - product->stock ) == false )
+	if( m_book.adjustStock( productId, stock - previousStock ) == false )
 	{
 		QMessageBox::warning( this, windowTitle(), tr( "保存失败，请重试。" ) );
 		return;
 	}
-	appendShopEvent( tr( "调整库存：%1 → %2" ).arg( product->name ).arg( stock ), {}, {} );
+	appendShopEvent( tr( "调整库存：%1 → %2" ).arg( productName ).arg( stock ), {}, {} );
 	Q_EMIT shopChanged();
 	refresh();
 }
@@ -555,17 +565,20 @@ void ClassroomShopPanel::productContextMenu( const QPoint& position )
 	m_productTable->selectRow( index.row() );
 	const auto* product = m_book.product( currentProductId() );
 	if( product == nullptr ) { return; }
+	// Snapshot before menu.exec(): its nested event loop can reload the book.
+	const auto productId = product->id;
+	const auto wasListed = product->listed;
 
 	QMenu menu( this );
 	Classroom::Theme::apply( &menu );
 	auto* auctionAction = menu.addAction( tr( "将此商品发起竞拍" ) );
 	auto* stockAction = menu.addAction( tr( "设置库存…" ) );
-	auto* listingAction = menu.addAction( product->listed ? tr( "下架商品" ) : tr( "上架商品" ) );
+	auto* listingAction = menu.addAction( wasListed ? tr( "下架商品" ) : tr( "上架商品" ) );
 	menu.addSeparator();
 	auto* editAction = menu.addAction( tr( "编辑商品…" ) );
 	auto* removeAction = menu.addAction( tr( "永久删除商品…" ) );
 	const auto* action = menu.exec( m_productTable->viewport()->mapToGlobal( position ) );
-	if( action == auctionAction ) { startAuction( product->id ); }
+	if( action == auctionAction ) { startAuction( productId ); }
 	else if( action == stockAction ) { setProductStock(); }
 	else if( action == listingAction ) { toggleProductListed(); }
 	else if( action == editAction ) { editProduct(); }

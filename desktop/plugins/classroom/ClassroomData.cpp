@@ -196,6 +196,59 @@ QJsonObject ClassroomSettings::forStudents( const QJsonObject& object )
 }
 
 
+bool classroomAddSoftwareChunk( QMap<QString, ClassroomSoftwareChunkBuffer>& buffers,
+							   const QString& ip, const QString& operationId,
+							   int chunkIndex, int chunkCount, const QString& json,
+							   qint64 nowMs, qint64 timeoutMs,
+							   QMap<int, QString>* completeChunks )
+{
+	if( ip.isEmpty() || chunkIndex < 0 ) { return false; }
+	const auto total = qMax( 1, chunkCount );
+	if( chunkIndex >= total ) { return false; }
+
+	// Two scans can overlap: a slow machine may still be sending the previous
+	// list when the teacher hits "rescan". A different operationId starts a
+	// fresh buffer so the two scans can never be stitched together.
+	auto& buffer = buffers[ip];
+	if( buffer.operationId != operationId || chunkIndex == 0 )
+	{
+		buffer = ClassroomSoftwareChunkBuffer{};
+		buffer.operationId = operationId;
+		buffer.chunkCount = total;
+	}
+	else if( buffer.chunkCount != total )
+	{
+		// Same operationId but the part count changed: treat as a new scan.
+		buffer = ClassroomSoftwareChunkBuffer{};
+		buffer.operationId = operationId;
+		buffer.chunkCount = total;
+	}
+	buffer.chunks.insert( chunkIndex, json );
+	buffer.updatedAtMs = nowMs;
+
+	if( buffer.chunks.size() < total ) { return false; }
+	for( int index = 0; index < total; ++index )
+	{
+		if( buffer.chunks.contains( index ) == false ) { return false; }
+	}
+	if( completeChunks ) { *completeChunks = buffer.chunks; }
+	buffers.remove( ip );
+	Q_UNUSED(timeoutMs)
+	return true;
+}
+
+
+void classroomExpireSoftwareChunks( QMap<QString, ClassroomSoftwareChunkBuffer>& buffers,
+									qint64 nowMs, qint64 timeoutMs )
+{
+	for( auto it = buffers.begin(); it != buffers.end(); )
+	{
+		if( nowMs - it.value().updatedAtMs > timeoutMs ) { it = buffers.erase( it ); }
+		else { ++it; }
+	}
+}
+
+
 bool ClassroomSettings::migrateSecrets()
 {
 	QFile file( m_filePath );

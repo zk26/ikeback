@@ -390,6 +390,8 @@ void ClassroomPlugin::buildQuickActionFeatures()
 		  ":/core/document-open.png" },
 		{ "batch.websites", "批量打开网页", "一次填写多个网址并批量下发",
 		  ":/core/document-open.png" },
+		{ "remote.uninstall", "远程卸软件", "扫描学生机已装软件，勾选后批量卸载",
+		  ":/classroom/icons/remote-install.png" },
 	};
 
 	int index = 0;
@@ -749,8 +751,9 @@ bool ClassroomPlugin::startFeature( IkebackMasterInterface& master, const Featur
 	// --------------------------------------------------------------- end lesson
 	if( feature.uid() == endLessonFeatureUid() )
 	{
-		if( m_dialog ) { m_dialog->endLesson(); }
-		master.setClassroomMode( false );
+		// A cancelled or failed end must not leave classroom mode: the lesson
+		// would stay open in the score book while the console pretends it ended.
+		if( m_dialog && m_dialog->endLesson() ) { master.setClassroomMode( false ); }
 		return true;
 	}
 
@@ -795,7 +798,7 @@ bool ClassroomPlugin::startFeature( IkebackMasterInterface& master, const Featur
 	if( feature.uid() != consoleFeatureUid() ) { return false; }
 
 	if( ensureConsoleDialog( master, computerControlInterfaces, false ) == nullptr ) { return true; }
-	m_dialog->beginLesson();
+	if( m_dialog->beginLesson() == false ) { return true; }
 	master.setClassroomMode( true );
 	return true;
 }
@@ -876,8 +879,10 @@ void ClassroomPlugin::startSessionFeature( IkebackServerInterface& server )
 
 	// Teacher machines run the service for their own monitoring but never show
 	// the student card. The install-role marker is written by the installer.
+	// If the marker is missing or anything other than "student", suppress the
+	// card to avoid a flash on teacher consoles during startup.
 	const auto role = machineRole();
-	if( role == QStringLiteral("teacher") )
+	if( role != QStringLiteral("student") )
 	{
 		return;
 	}
@@ -1172,6 +1177,8 @@ bool ClassroomPlugin::handleFeatureMessageFromWorker( IkebackServerInterface& se
 	case Command::ShopRedeem:
 	case Command::ShopBid:
 	case Command::ShopImageQuery:
+	case Command::SoftwareList:
+	case Command::UninstallResult:
 		if( hasActiveContext() )
 		{
 			for( const auto& context : m_contexts )
@@ -1238,8 +1245,8 @@ bool ClassroomPlugin::handleFeatureMessageFromWorker( IkebackServerInterface& se
 #endif
 		m_stopAllowed = true;
 		if( m_watchdog ) { m_watchdog->stop(); }
-		QTimer::singleShot( 0, this, [&server]() {
-			server.featureWorkerManager().stopWorker( clientFeatureUid() );
+		QTimer::singleShot( 0, this, [this]() {
+			if( m_server ) { m_server->featureWorkerManager().stopWorker( clientFeatureUid() ); }
 		} );
 		return true;
 	}
@@ -1317,6 +1324,51 @@ bool ClassroomPlugin::handleFeatureMessage( ComputerControlInterface::Pointer co
 		event.detail = success
 			? QStringLiteral("%1 protection %2").arg( kind, enabled ? QStringLiteral("enabled") : QStringLiteral("disabled") )
 			: QStringLiteral("%1 protection FAILED: %2").arg( kind, detail );
+		store()->append( event );
+		Q_EMIT eventReceived();
+		return true;
+	}
+	if( command == Command::SoftwareList )
+	{
+		if( m_dialog )
+		{
+			const auto address = shopMachineAddress( computerControlInterface );
+			const auto reportedIp = message.argument( Argument::Ip ).toString().trimmed();
+			const auto host = message.argument( Argument::Host ).toString();
+			// Index by the connection address (what the teacher queries with);
+			// a multi-homed student's self-reported IP is kept as an alias.
+			m_dialog->recordSoftwareList( address.isEmpty() ? reportedIp : address,
+										  host,
+										  message.argument( Argument::SoftwareJson ).toString(),
+										  message.argument( Argument::ChunkIndex ).toInt(),
+										  message.argument( Argument::ChunkCount ).toInt(),
+										  message.argument( Argument::OperationId ).toString(),
+										  reportedIp );
+		}
+		return true;
+	}
+	if( command == Command::UninstallResult )
+	{
+		const auto address = shopMachineAddress( computerControlInterface );
+		const auto reportedIp = message.argument( Argument::Ip ).toString().trimmed();
+		const auto ip = reportedIp.isEmpty() ? address : reportedIp;
+		const auto host = message.argument( Argument::Host ).toString();
+		const auto name = message.argument( Argument::SoftwarePath ).toString();
+		const auto success = message.argument( Argument::Result ).toString() == QStringLiteral("ok");
+		const auto detail = message.argument( Argument::Detail ).toString();
+		if( m_dialog )
+		{
+			m_dialog->recordUninstallResult( ip, host, message.argument( Argument::SoftwareId ).toString(),
+											 name, success, detail,
+											 message.argument( Argument::OperationId ).toString() );
+		}
+		ClassroomEvent event;
+		event.timestamp = QDateTime::currentDateTime();
+		event.ip = ip;
+		event.host = host;
+		event.type = EventType::uninstall();
+		event.detail = success ? QStringLiteral("已卸载 %1").arg( name )
+							  : QStringLiteral("卸载 %1 失败：%2").arg( name, detail );
 		store()->append( event );
 		Q_EMIT eventReceived();
 		return true;
@@ -1860,8 +1912,10 @@ void ClassroomPlugin::ensureClientUi( IkebackWorkerInterface& worker )
 {
 	if( m_clientWidget ) { return; }
 	// The floating card is student-only (Q2): teacher installs carry the
-	// "teacher" role marker written by the installer.
-	if( machineRole() == QStringLiteral("teacher") ) { return; }
+	// "teacher" role marker written by the installer. If the marker is missing
+	// or anything other than "student", suppress the card to avoid a flash on
+	// teacher consoles during startup.
+	if( machineRole() != QStringLiteral("student") ) { return; }
 
 	m_worker = &worker;
 	m_clientWidget = new ClassroomClientWidget;
@@ -2349,6 +2403,130 @@ void ClassroomPlugin::resetPackageReceive()
 }
 
 
+void ClassroomPlugin::reportInstalledSoftware()
+{
+	if( m_worker == nullptr ) { return; }
+
+	const auto software = ClassroomSystem::installedSoftware();
+	QJsonArray items;
+	for( const auto& entry : software )
+	{
+		items.append( QJsonObject{
+			{ QStringLiteral("id"), entry.id },
+			{ QStringLiteral("name"), entry.name },
+			{ QStringLiteral("version"), entry.version },
+			{ QStringLiteral("publisher"), entry.publisher },
+			{ QStringLiteral("location"), entry.installLocation },
+			{ QStringLiteral("silent"), entry.silent } } );
+	}
+
+	// A machine with hundreds of programs would otherwise build a payload that
+	// does not fit a single feature message, so the list travels in parts.
+	constexpr int ItemsPerChunk = 40;
+	const int itemCount = int( items.size() );
+	const auto chunkCount = qMax( 1, ( itemCount + ItemsPerChunk - 1 ) / ItemsPerChunk );
+	const auto operationId = QUuid::createUuid().toString( QUuid::WithoutBraces );
+	for( int index = 0; index < chunkCount; ++index )
+	{
+		QJsonArray chunk;
+		for( int offset = index * ItemsPerChunk; offset < qMin( itemCount, ( index + 1 ) * ItemsPerChunk ); ++offset )
+		{
+			chunk.append( items.at( offset ) );
+		}
+		auto reply = Classroom::message( Command::SoftwareList );
+		reply.addArgument( Argument::SoftwareJson,
+						   QString::fromUtf8( QJsonDocument( chunk ).toJson( QJsonDocument::Compact ) ) )
+			 .addArgument( Argument::ChunkIndex, index )
+			 .addArgument( Argument::ChunkCount, chunkCount )
+			 .addArgument( Argument::OperationId, operationId )
+			 .addArgument( Argument::Host, m_hostName )
+			 .addArgument( Argument::Ip, m_ipAddress );
+		m_worker->sendFeatureMessageReply( reply );
+	}
+}
+
+
+void ClassroomPlugin::startNextUninstall()
+{
+	if( m_worker == nullptr || m_uninstallProcess != nullptr ) { return; }
+
+	if( m_uninstallQueue.isEmpty() )
+	{
+		// The registry changed; report the fresh list so the teacher's table
+		// shows what is really left instead of the pre-uninstall snapshot.
+		reportInstalledSoftware();
+		return;
+	}
+
+	const auto item = m_uninstallQueue.takeFirst();
+	const auto softwareId = item.first;
+	const auto operationId = item.second;
+	QString program;
+	QStringList arguments;
+	QString displayName;
+	QString error;
+
+	if( ClassroomSystem::softwareUninstallCommand( softwareId, &program, &arguments, &displayName, &error ) == false )
+	{
+		reportEvent( EventType::uninstall(), QStringLiteral("uninstall rejected: %1").arg( error ), {} );
+		auto reply = Classroom::message( Command::UninstallResult );
+		reply.addArgument( Argument::SoftwareId, softwareId )
+			 .addArgument( Argument::OperationId, operationId )
+			 .addArgument( Argument::Result, QStringLiteral("failed") )
+			 .addArgument( Argument::Detail, error.left( 500 ) )
+			 .addArgument( Argument::Host, m_hostName )
+			 .addArgument( Argument::Ip, m_ipAddress );
+		m_worker->sendFeatureMessageReply( reply );
+		QTimer::singleShot( 0, this, &ClassroomPlugin::startNextUninstall );
+		return;
+	}
+
+	const auto sendResult = [this, softwareId, displayName, operationId]( bool ok, const QString& detail ) {
+		if( m_worker == nullptr ) { return; }
+		auto reply = Classroom::message( Command::UninstallResult );
+		reply.addArgument( Argument::SoftwareId, softwareId )
+			 .addArgument( Argument::SoftwarePath, displayName )
+			 .addArgument( Argument::OperationId, operationId )
+			 .addArgument( Argument::Result, ok ? QStringLiteral("ok") : QStringLiteral("failed") )
+			 .addArgument( Argument::Detail, detail.left( 500 ) )
+			 .addArgument( Argument::Host, m_hostName )
+			 .addArgument( Argument::Ip, m_ipAddress );
+		m_worker->sendFeatureMessageReply( reply );
+	};
+
+	auto* process = new QProcess( this );
+	m_uninstallProcess = process;
+	connect( process, QOverload<int, QProcess::ExitStatus>::of( &QProcess::finished ),
+			 this, [this, process, sendResult]( int exitCode, QProcess::ExitStatus status ) {
+				 sendResult( status == QProcess::NormalExit && exitCode == 0,
+							 QStringLiteral("exit=%1").arg( exitCode ) );
+				 if( m_uninstallProcess == process )
+				 {
+					 m_uninstallProcess = nullptr;
+					 process->deleteLater();
+				 }
+				 QTimer::singleShot( 0, this, &ClassroomPlugin::startNextUninstall );
+			 } );
+	// waitForStarted() would block the worker event loop for up to 10 seconds
+	// (lock-screen and broadcast commands would just queue up behind it), so a
+	// failed start is reported asynchronously instead.
+	connect( process, &QProcess::errorOccurred, this,
+			 [this, process, sendResult]( QProcess::ProcessError error ) {
+				 if( error != QProcess::FailedToStart ) { return; }
+				 sendResult( false, process->errorString() );
+				 if( m_uninstallProcess == process )
+				 {
+					 m_uninstallProcess = nullptr;
+					 process->deleteLater();
+				 }
+				 QTimer::singleShot( 0, this, &ClassroomPlugin::startNextUninstall );
+			 } );
+	process->start( program, arguments );
+	reportEvent( EventType::uninstall(),
+				 QStringLiteral("uninstaller launched: %1").arg( displayName ), {} );
+}
+
+
 bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, const FeatureMessage& message )
 {
 	if( message.featureUid() != clientFeatureUid() ) { return false; }
@@ -2366,7 +2544,9 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 			commandWithoutUi != Command::UwfInstall &&
 			commandWithoutUi != Command::DeployPackageBegin &&
 			commandWithoutUi != Command::DeployPackageChunk &&
-			commandWithoutUi != Command::DeployPackageCommit )
+			commandWithoutUi != Command::DeployPackageCommit &&
+			commandWithoutUi != Command::QuerySoftware &&
+			commandWithoutUi != Command::UninstallSoftware )
 		{
 			return true;
 		}
@@ -2389,6 +2569,9 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 		m_clientWidget->setLessonState( message.argument( Argument::Enabled ).isValid()
 											? message.argument( Argument::Enabled ).toBool() : false );
 		resumePackageDeployment();
+		// The teacher picks from a list, so the machine reports what it has as
+		// soon as it joins the class instead of waiting for a manual rescan.
+		reportInstalledSoftware();
 		auto protectionReply = Classroom::message( Command::ProtectionStateReport );
 		protectionReply.addArgument( Argument::Enabled,
 			m_workerSettings.value( SettingKey::exitProtection() ).toBool() )
@@ -3030,6 +3213,16 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 
 		if( m_installProcess )
 		{
+			// Two installers writing the same C:\IkebackApps staging path and
+			// desktop shortcut would corrupt each other, so a new deployment
+			// is refused while the previous one is still running.
+			if( m_installProcess->state() != QProcess::NotRunning )
+			{
+				reportInstall( false, QStringLiteral("previous installer still running") );
+				reportEvent( EventType::install(),
+							 QStringLiteral("installer refused: previous still running"), {} );
+				break;
+			}
 			m_installProcess->deleteLater();
 			m_installProcess = nullptr;
 		}
@@ -3061,20 +3254,36 @@ bool ClassroomPlugin::handleFeatureMessage( IkebackWorkerInterface& worker, cons
 						 process->deleteLater();
 					 }
 				 } );
+		connect( process, &QProcess::errorOccurred, this,
+				 [this, process, reportInstall]( QProcess::ProcessError error ) {
+					 if( error != QProcess::FailedToStart ) { return; }
+					 reportInstall( false, process->errorString() );
+					 if( m_installProcess == process )
+					 {
+						 m_installProcess = nullptr;
+						 process->deleteLater();
+					 }
+				 } );
 		process->start( program, args );
-		const auto started = process->waitForStarted( 10000 );
-		if( started == false )
-		{
-			reportInstall( false, process->errorString() );
-			if( m_installProcess == process )
-			{
-				m_installProcess = nullptr;
-				process->deleteLater();
-			}
-		}
 		reportEvent( EventType::install(),
-					 started ? QStringLiteral("installer launched: %1").arg( stagedPath )
-							 : QStringLiteral("installer FAILED to launch: %1").arg( stagedPath ), {} );
+					 QStringLiteral("installer launched: %1").arg( stagedPath ), {} );
+		break;
+	}
+
+	// ------------------------------------------- 5.3.10 remote software uninstall
+	case Command::QuerySoftware:
+		reportInstalledSoftware();
+		break;
+
+	case Command::UninstallSoftware:
+	{
+		const auto softwareId = message.argument( Argument::SoftwareId ).toString().trimmed();
+		const auto operationId = message.argument( Argument::OperationId ).toString();
+		if( softwareId.isEmpty() ) { break; }
+		// Each queue element keeps its own batch id, so a second batch sent
+		// while the first is still draining cannot re-label the older entries.
+		m_uninstallQueue.append( qMakePair( softwareId, operationId ) );
+		startNextUninstall();
 		break;
 	}
 

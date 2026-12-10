@@ -104,6 +104,13 @@ private:
 		//! cacheKey() of the last frame rendered into the thumbnail; unchanged
 		//! frames skip the expensive pixmap rescale in refresh().
 		qint64 frameKey = 0;
+		//! Last-rendered text/property values; refresh() skips setText and
+		//! setProperty calls when the new value matches, avoiding needless
+		//! QLabel repaints and layout invalidations on idle classrooms.
+		QString lastCaptionText;
+		QString lastStateText;
+		QString lastToolTip;
+		bool lastOnline = false;
 	};
 
 	void rebuild();
@@ -116,6 +123,7 @@ private:
 	void reflow();
 	int columnCount() const;
 	void updateZoom( int index );
+	void applyFitZoom();
 	void swapSeats( const QString& from, const QString& to );
 	void moveSeat( const QString& from, const QString& to, bool after );
 	void cancelKeyboardSwap();
@@ -147,6 +155,9 @@ private:
 	QString m_keyboardSwapSeat;
 	int m_thumbWidth = 126;
 	int m_thumbHeight = 79;
+	//! Page width the last fit computation used; guards against scrollbar
+	//! appearance toggling a rebuild loop in fit mode.
+	int m_lastFitWidth = -1;
 
 	//! Persisted custom order. The file is shared with the mobile bridge.
 	QStringList m_order;

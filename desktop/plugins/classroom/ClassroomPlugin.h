@@ -225,8 +225,17 @@ private:
 	bool verifyDeployedPackage( const QJsonObject& state, QString* error ) const;
 	void resumePackageDeployment();
 	void resetPackageReceive();
+	//! 5.3.10 remote uninstall: enumerate this machine's installed programs and
+	//! report them to the teacher, then run the uninstallers the teacher picks.
+	void reportInstalledSoftware();
+	void startNextUninstall();
 	//! Worker-side installer process so its real exit code can be reported.
 	QProcess* m_installProcess = nullptr;
+	//! Worker-side uninstaller queue: one registry entry at a time, so the real
+	//! exit code of every uninstaller reaches the teacher. Each element keeps
+	//! the operationId of the batch it came from so receipts can be matched.
+	QProcess* m_uninstallProcess = nullptr;
+	QVector<QPair<QString, QString>> m_uninstallQueue;
 	//! Master-side watcher so roster imports from the configurator show up at once.
 	QFileSystemWatcher* m_rosterWatcher = nullptr;
 	//! Machine address -> reported class, seat and student identity.

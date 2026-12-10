@@ -280,9 +280,12 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	m_callButton = new QPushButton( tr( "呼叫老师" ), this );
 	m_quitButton = new QPushButton( tr( "退出学生端" ), this );
 	m_quitButton->setProperty( "quiet", true );
+	// Protection button is hidden from the student card; students manage
+	// protection through the tray menu or teacher console only.
 	m_protectionButton = new QPushButton( tr( "开启保护" ), this );
 	m_protectionButton->setObjectName( QStringLiteral("classroomProtectionButton") );
 	m_protectionButton->setProperty( "secondary", true );
+	m_protectionButton->setVisible( false );
 
 	auto* scoreCell = new QWidget( this );
 	auto* scoreCellLayout = new QVBoxLayout( scoreCell );
@@ -300,11 +303,11 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	buttonLayout->addWidget( m_shopButton, 1, 0 );
 	buttonLayout->addWidget( m_aiButton, 1, 1 );
 	buttonLayout->addWidget( m_quitButton, 1, 2 );
-	buttonLayout->addWidget( m_protectionButton, 2, 0, 1, 3 );
 	for( int column = 0; column < 3; ++column ) { buttonLayout->setColumnStretch( column, 1 ); }
 
-	auto* hint = new QLabel( tr( "课堂进行中可通过下方按钮管理退出与卸载保护；未上课时请使用托盘菜单。" ), this );
+	auto* hint = new QLabel( tr( "未上课时请通过托盘菜单管理退出与卸载保护。" ), this );
 	hint->setProperty( "role", QStringLiteral("hint") );
+	hint->setVisible( false );
 
 	auto* mainLayout = new QVBoxLayout( this );
 	mainLayout->setContentsMargins( 10, 8, 10, 8 );
@@ -324,6 +327,8 @@ ClassroomClientWidget::ClassroomClientWidget( QWidget* parent ) :
 	// "server 不退出就关闭不了": close requests are ignored and a watchdog
 	// restores the card if anything else hides it (taskkill of the worker is
 	// handled by the service watchdog, so this card lives as long as it does).
+	// Outside a lesson the card hides, but the tray menu still offers the
+	// password-gated quit, so the student is never locked out.
 	m_guardTimer = new QTimer( this );
 	m_guardTimer->setInterval( 1500 );
 	connect( m_guardTimer, &QTimer::timeout, this, [this]() {
@@ -369,7 +374,7 @@ void ClassroomClientWidget::updateVisibility()
 	m_shopButton->setVisible( true );
 	m_aiButton->setVisible( true );
 	m_quitButton->setVisible( true );
-	m_protectionButton->setVisible( true );
+	// Protection button stays hidden on the student card; use tray menu instead.
 	if( m_lessonActive == false || m_hideAllowed )
 	{
 		hide();
@@ -708,12 +713,6 @@ void ClassroomClientWidget::handleLogin()
 		QMessageBox::warning( this, windowTitle(), tr( "座位号与姓名和班级名册不匹配。" ) );
 		return;
 	}
-	if( m_loggedIn )
-	{
-		m_loggedIn = false;
-		updateVisibility();
-	}
-
 	setIdentity( m_className, seat, name );
 	setLocked( true );
 	Q_EMIT eventOccurred( Classroom::EventType::login(), tr( "学生在座位 %1 签到" ).arg( seat ), {} );
@@ -1308,6 +1307,7 @@ ClassroomShopView::ClassroomShopView( QWidget* parent ) :
 		m_actionTimer->stop();
 		m_requestedImages.clear();
 		m_failedImages.clear();
+		m_imageRetries.clear();
 		Q_EMIT refreshRequested();
 	} );
 
@@ -1416,6 +1416,11 @@ void ClassroomShopView::applyCatalog( const QJsonObject& catalog, int balance )
 		if( itemIds.contains( it.key() ) == false ) { it = m_failedImages.erase( it ); }
 		else { ++it; }
 	}
+	for( auto it = m_imageRetries.begin(); it != m_imageRetries.end(); )
+	{
+		if( itemIds.contains( it.key() ) == false ) { it = m_imageRetries.erase( it ); }
+		else { ++it; }
+	}
 	for( auto it = m_images.begin(); it != m_images.end(); )
 	{
 		if( itemIds.contains( it.key() ) == false ) { it = m_images.erase( it ); }
@@ -1454,6 +1459,7 @@ void ClassroomShopView::setIdentity( const QString& seat, const QString& student
 		m_images.clear();
 		m_requestedImages.clear();
 		m_failedImages.clear();
+		m_imageRetries.clear();
 		m_catalog = QJsonObject{};
 		m_balance = -1;
 	}
@@ -1473,6 +1479,7 @@ void ClassroomShopView::setSignedIn( bool signedIn )
 		m_images.clear();
 		m_requestedImages.clear();
 		m_failedImages.clear();
+		m_imageRetries.clear();
 		m_catalog = QJsonObject{};
 	}
 	m_signedIn = signedIn;
@@ -1504,15 +1511,35 @@ void ClassroomShopView::applyImage( const QString& itemId, const QString& imageI
 				requestMissingImages();
 				return;
 			}
-			const auto decoded = decodeImage( image );
-			if( decoded.isNull() )
-			{
+			const auto giveUp = [this, itemId, imageId]() {
 				m_failedImages.insert( itemId, imageId );
 				m_statusLabel->setText( tr( "商品或拍品图片加载失败，可点击刷新重试。" ) );
 				m_statusLabel->setProperty( "state", QStringLiteral("error") );
 				rebuild();
+			};
+			// An empty payload means the teacher refused to serve the image right
+			// now (stale identity, stale imageId, book not loaded). That is
+			// transient, so blacklisting on the first miss would leave the image
+			// permanently missing. The attempt counter still bounds the retries.
+			if( image.isEmpty() )
+			{
+				const auto attempts = m_imageRetries.value( itemId ) + 1;
+				if( attempts >= 3 )
+				{
+					giveUp();
+					return;
+				}
+				m_imageRetries.insert( itemId, attempts );
+				requestMissingImages();
 				return;
 			}
+			const auto decoded = decodeImage( image );
+			if( decoded.isNull() )
+			{
+				giveUp();
+				return;
+			}
+			m_imageRetries.remove( itemId );
 			m_images.insert( itemId, { imageId, decoded } );
 			m_failedImages.remove( itemId );
 			m_statusLabel->clear();

@@ -103,7 +103,8 @@ QPushButton:pressed {
 
 QPushButton:disabled {
     background: %DISABLED%;
-    color: %MUTED%;
+    /* %MUTED% on %DISABLED% is 1.07:1 - unreadable; %SURFACE% reaches 4.5:1. */
+    color: %SURFACE%;
     border-color: %BORDER%;
 }
 
@@ -326,32 +327,6 @@ QScrollArea {
 QScrollArea > QWidget#qt_scrollarea_viewport {
     background: transparent;
     border: 0px;
-}
-
-QScrollBar:vertical {
-    background: %SURFACE_ALT%;
-    width: 10px;
-    margin: 2px;
-    border-radius: 5px;
-}
-
-QScrollBar::handle:vertical {
-    background: %BORDER%;
-    min-height: 28px;
-    border-radius: 5px;
-}
-
-QScrollBar:horizontal {
-    background: %SURFACE_ALT%;
-    height: 10px;
-    margin: 2px;
-    border-radius: 5px;
-}
-
-QScrollBar::handle:horizontal {
-    background: %BORDER%;
-    min-width: 28px;
-    border-radius: 5px;
 }
 
 QWidget#classroomStatusBar {

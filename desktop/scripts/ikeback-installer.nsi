@@ -1,9 +1,9 @@
 ; ikeback - Windows installer (based on upstream Ikeback nsis/ikeback.nsi.in)
 ;
 ; Compile twice from the repository root (the release workflow supplies VERSION;
-; 5.3.9 is only the fallback defined below):
-;   makensis -DVERSION=5.3.9 -DROLE=teacher installer.nsi
-;   makensis -DVERSION=5.3.9 -DROLE=student installer.nsi
+; 5.3.10 is only the fallback defined below):
+;   makensis -DVERSION=5.3.10 -DROLE=teacher installer.nsi
+;   makensis -DVERSION=5.3.10 -DROLE=student installer.nsi
 ;
 ; ROLE=teacher : component page with "Service" (read-only, registers/starts the
 ;                ikebackService service) and "Master" (optional console).
@@ -24,7 +24,7 @@ Unicode true
 !include "nsDialogs.nsh"
 
 !ifndef VERSION
-  !define VERSION "5.3.9"
+  !define VERSION "5.3.10"
 !endif
 !ifndef ROLE
   !define ROLE "teacher"
@@ -150,7 +150,11 @@ Function un.ExitPasswordPageLeave
   nsExec::ExecToStack '"$INSTDIR\ikeback-cli.exe" --verify-exit-password "$R2"'
   Pop $0
   Delete $R2
-  ${If} $0 != 0
+  ; ikeback-cli exit codes: 0 = match, 1 = mismatch, 2 = file error, 3 = not configured.
+  ${If} $0 == 3
+    MessageBox MB_OK|MB_ICONSTOP "该学生端尚未配置管理员密码，无法验证退出密码。请教师先在学生端配置并下发管理员密码。"
+    Abort
+  ${ElseIf} $0 != 0
     MessageBox MB_OK|MB_ICONSTOP "管理员密码不正确，已取消卸载。"
     Abort
   ${EndIf}
@@ -631,7 +635,11 @@ Function un.onInit
   Call un.ExitProtectionEnabled
   Pop $0
   ${If} $0 == 1
+    ; IfSilent jump_if_silent jump_if_not_silent: a protected client must not
+    ; be removable without the password, so a silent run is refused and must
+    ; report a non-zero exit code (otherwise the teacher logs "success").
     IfSilent 0 +2
+      SetErrorLevel 3
       Quit
   ${EndIf}
 !endif
@@ -742,8 +750,12 @@ Section Uninstall
   Call un.ExitProtectionEnabled
   Pop $0
   ${If} $0 == 1
-    IfSilent +2 0
+    ; IfSilent jump_if_silent jump_if_not_silent: a protected client must fail
+    ; closed on silent uninstalls (there is no page to ask for the password),
+    ; while an interactive run falls through to the password page.
+    IfSilent 0 +3
       MessageBox MB_OK|MB_ICONSTOP "受保护的学生端不能静默卸载，请运行卸载器并输入管理员密码。"
+      SetErrorLevel 3
       Abort
   ${EndIf}
 !endif
@@ -818,6 +830,10 @@ Section Uninstall
   DeleteRegKey ${REG_ROOT} "${UNINST_KEY}"
   DeleteRegKey ${REG_ROOT} "SOFTWARE\ikeback\Student"
   DeleteRegKey ${REG_ROOT} "SOFTWARE\ikeback\Classroom"
+  ; The worker also writes HKCU copies of the protection flags; leaving them
+  ; behind would lock a reinstalled client with a stale admin hash.
+  DeleteRegKey HKCU "SOFTWARE\ikeback\Student"
+  DeleteRegKey HKCU "SOFTWARE\ikeback\Classroom"
   ; This root is product-managed. Remove deployed packages, backups, staging
   ; files and verification metadata rather than leaving executable residue.
   RmDir /r "C:\IkebackApps"

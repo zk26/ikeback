@@ -14,8 +14,8 @@ android {
         applicationId = "top.ikee002.ikeback"
         minSdk = 30
         targetSdk = 36
-        versionCode = 22
-        versionName = "5.3.9"
+        versionCode = 23
+        versionName = "5.3.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

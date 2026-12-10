@@ -32,7 +32,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -76,15 +75,17 @@ ClassroomSeatGrid::ClassroomSeatGrid( ClassroomRoster& roster, QWidget* parent )
 	m_gridButton->setProperty( "secondary", true );
 	m_gridButton->setToolTip( tr( "网格视图显示学生屏幕画面，可拖动卡片调整顺序" ) );
 	m_zoomCombo = new QComboBox( this );
+	m_zoomCombo->addItem( tr( "适应窗口" ), 0 );
 	m_zoomCombo->addItem( tr( "紧凑 50%" ), 50 );
 	m_zoomCombo->addItem( tr( "舒适 75%" ), 75 );
 	m_zoomCombo->addItem( tr( "大图 100%" ), 100 );
 	QSettings settings( QStringLiteral("ikeback"), QStringLiteral("classroom") );
-	const auto storedZoom = settings.value( QStringLiteral("seatZoom") ).toInt();
-	const auto savedZoom = qBound( 50, storedZoom > 0 ? storedZoom : 75, 100 );
+	const auto storedZoom = settings.contains( QStringLiteral("seatZoom") ) ?
+		settings.value( QStringLiteral("seatZoom") ).toInt() : 100;
+	const auto savedZoom = qBound( 0, storedZoom, 100 );
 	const auto savedIndex = m_zoomCombo->findData( savedZoom );
-	m_zoomCombo->setCurrentIndex( savedIndex >= 0 ? savedIndex : 1 );
-	m_zoomCombo->setToolTip( tr( "座位卡片缩放" ) );
+	m_zoomCombo->setCurrentIndex( savedIndex >= 0 ? savedIndex : 3 );
+	m_zoomCombo->setToolTip( tr( "座位卡片缩放；“适应窗口”自动铺满当前窗口宽度。" ) );
 	bar->addWidget( m_viewButton );
 	bar->addWidget( m_gridButton );
 	bar->addWidget( m_zoomCombo );
@@ -92,6 +93,7 @@ ClassroomSeatGrid::ClassroomSeatGrid( ClassroomRoster& roster, QWidget* parent )
 	root->addLayout( bar );
 
 	m_summary = new QLabel( this );
+	m_summary->setProperty( "role", QStringLiteral("hint") );
 	m_summary->setWordWrap( true );
 	root->addWidget( m_summary );
 
@@ -111,6 +113,9 @@ ClassroomSeatGrid::ClassroomSeatGrid( ClassroomRoster& roster, QWidget* parent )
 		tr( "在线状态" ), tr( "退出保护" ), tr( "UWF 还原" ),
 		tr( "积分" ), tr( "等级" ), tr( "最近活动" ) } );
 	m_table->horizontalHeader()->setSectionResizeMode( QHeaderView::ResizeToContents );
+	// Ten content-sized columns overflow the console at 1024 px; the free-text
+	// activity column takes whatever width is left instead of scrolling.
+	m_table->horizontalHeader()->setStretchLastSection( true );
 	m_table->setEditTriggers( QAbstractItemView::NoEditTriggers );
 	m_table->setSelectionBehavior( QAbstractItemView::SelectRows );
 	m_table->setAlternatingRowColors( true );
@@ -357,7 +362,10 @@ void ClassroomSeatGrid::refreshList()
 		if( m_scoreProvider ) { total = m_scoreProvider( seat ); }
 
 		const auto set = [this, row]( int column, const QString& text ) {
-			if( auto* item = m_table->item( row, column ) ) { item->setText( text ); }
+			if( auto* item = m_table->item( row, column ) )
+			{
+				if( item->text() != text ) { item->setText( text ); }
+			}
 		};
 		set( 2, identity.isEmpty() ? tr( "未签到" ) : identity );
 		set( 4, online ? tr( "在线" ) : tr( "离线" ) );
@@ -365,8 +373,13 @@ void ClassroomSeatGrid::refreshList()
 		set( 5, protectedNow ? tr( "已保护（不能退出）" ) : tr( "未保护" ) );
 		if( auto* protectionItem = m_table->item( row, 5 ) )
 		{
-			protectionItem->setIcon( QIcon( protectedNow ? QStringLiteral(":/classroom/icons/shield-on.png" ) :
-				QStringLiteral(":/classroom/icons/shield-off.png" ) ) );
+			const auto wantedIcon = protectedNow ? QStringLiteral(":/classroom/icons/shield-on.png" ) :
+				QStringLiteral(":/classroom/icons/shield-off.png" );
+			if( protectionItem->data( Qt::UserRole ).toString() != wantedIcon )
+			{
+				protectionItem->setIcon( QIcon( wantedIcon ) );
+				protectionItem->setData( Qt::UserRole, wantedIcon );
+			}
 		}
 		set( 6, uwf.isEmpty() ? tr( "未知，请查询 UWF" ) : uwf );
 		set( 7, QString::number( total ) );
@@ -414,13 +427,32 @@ void ClassroomSeatGrid::refresh()
 
 		const auto state = onlineNow ? tr( "在线" ) : tr( "离线" );
 		const auto level = m_levelProvider ? m_levelProvider( card.seat ) : QString{};
-		card.caption->setText( level.isEmpty() ? QStringLiteral("%1 · %2").arg( card.expectedName ).arg( total ) :
-			QStringLiteral("%1 · %2 · %3").arg( card.expectedName ).arg( total ).arg( level ) );
-		card.state->setProperty( "online", onlineNow );
-		card.state->setText( QStringLiteral("%1 · %2").arg( state, protectionText( card.seat ) ) );
+		const auto captionText = level.isEmpty() ? QStringLiteral("%1 · %2").arg( card.expectedName ).arg( total ) :
+			QStringLiteral("%1 · %2 · %3").arg( card.expectedName ).arg( total ).arg( level );
+		if( captionText != card.lastCaptionText )
+		{
+			card.lastCaptionText = captionText;
+			card.caption->setText( captionText );
+		}
+		const auto stateText = QStringLiteral("%1 · %2").arg( state, protectionText( card.seat ) );
+		if( onlineNow != card.lastOnline )
+		{
+			card.lastOnline = onlineNow;
+			card.state->setProperty( "online", onlineNow );
+		}
+		if( stateText != card.lastStateText )
+		{
+			card.lastStateText = stateText;
+			card.state->setText( stateText );
+		}
 		const auto uwf = m_uwfProvider ? m_uwfProvider( card.seat ) : QString{};
-		card.root->setToolTip( tr( "拖动这张卡片可调整显示顺序\n%1\nUWF：%2" )
-							   .arg( state, uwf.isEmpty() ? tr( "未知" ) : uwf ) );
+		const auto toolTip = tr( "拖动这张卡片可调整显示顺序\n%1\nUWF：%2" )
+							   .arg( state, uwf.isEmpty() ? tr( "未知" ) : uwf );
+		if( toolTip != card.lastToolTip )
+		{
+			card.lastToolTip = toolTip;
+			card.root->setToolTip( toolTip );
+		}
 		if( onlineNow ) { ++online; }
 	}
 	if( m_keyboardSwapSeat.isEmpty() == false )
@@ -524,7 +556,12 @@ void ClassroomSeatGrid::updateZoom( int index )
 {
 	if( m_zoomCombo == nullptr ) { return; }
 	const auto zoom = m_zoomCombo->itemData( index ).toInt();
-	if( zoom <= 0 ) { return; }
+	if( zoom < 0 ) { return; }
+	if( zoom == 0 )
+	{
+		applyFitZoom();
+		return;
+	}
 	m_thumbWidth = qRound( 168.0 * zoom / 100.0 );
 	m_thumbHeight = qRound( 105.0 * zoom / 100.0 );
 	QSettings settings( QStringLiteral("ikeback"), QStringLiteral("classroom") );
@@ -533,9 +570,41 @@ void ClassroomSeatGrid::updateZoom( int index )
 }
 
 
+void ClassroomSeatGrid::applyFitZoom()
+{
+	// Lay the class out in about sqrt(n) columns inside the current page width,
+	// so every card of a full class stays visible without scrolling.
+	const auto available = m_gridPage->width() - 12;
+	// Aim for a near-square grid, so a small class gets large cards instead of
+	// one lonely column; the width clamp below guards readability.
+	auto columns = 1;
+	const auto count = m_order.size();
+	while( ( columns + 1 ) * ( columns + 1 ) < count * 2 ) { ++columns; }
+	const auto minThumb = qRound( 168.0 * 50 / 100.0 );
+	const auto maxColumns = qMax( 1, ( available - minThumb ) / ( minThumb + 16 + CardSpacing ) );
+	columns = qBound( 1, columns, maxColumns );
+	const auto width = qBound( minThumb,
+		( available - 16 * columns - CardSpacing * ( columns - 1 ) ) / columns, 168 );
+	m_thumbWidth = width;
+	m_thumbHeight = qRound( 105.0 * width / 168.0 );
+	m_lastFitWidth = m_gridPage->width();
+	QSettings settings( QStringLiteral("ikeback"), QStringLiteral("classroom") );
+	settings.setValue( QStringLiteral("seatZoom"), 0 );
+	rebuild();
+}
+
+
 void ClassroomSeatGrid::resizeEvent( QResizeEvent* event )
 {
 	QWidget::resizeEvent( event );
+	// Re-fit only on real width changes; a scrollbar appearing shifts the page
+	// by ~12 px, which must not toggle a rebuild loop.
+	if( m_zoomCombo && m_zoomCombo->currentData().toInt() == 0 &&
+		m_viewMode == ViewMode::Grid &&
+		qAbs( m_gridPage->width() - m_lastFitWidth ) > 16 )
+	{
+		applyFitZoom();
+	}
 	reflow();
 }
 
